@@ -478,10 +478,14 @@ test("real Site Ledger stack preserves and compares deterministic crawl evidence
   await expect(page.getByLabel("Show all Pages")).toBeChecked();
   await expect(page).toHaveURL(/comparison_show_all=true/);
   await page.getByRole("table").getByRole("link", { name: `${fixtureUrl}/`, exact: true }).click();
+  await expect(page).toHaveURL((url) =>
+    url.pathname === `/sites/${site.id}/comparisons/${comparisonId}/pages/${rootPage.resource_id}`,
+  );
+  await expect(page.getByRole("heading", { name: "Page comparison", exact: true })).toBeVisible();
   await expect(page.getByText("Substantive Change", { exact: true })).toBeVisible();
   await expect(page.getByText("Changed", { exact: true }).first()).toBeVisible();
   const observationLinks = page.getByRole("link", { name: /^Observation / });
-  expect(await observationLinks.count()).toBe(2);
+  await expect(observationLinks).toHaveCount(2);
   const baselineHref = await observationLinks.nth(0).getAttribute("href");
   const targetHref = await observationLinks.nth(1).getAttribute("href");
   expect(baselineHref).toBeTruthy();
