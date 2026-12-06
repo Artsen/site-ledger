@@ -320,16 +320,20 @@ def test_historical_unsafe_scan_remains_readable_and_site_patch_does_not_revalid
     assert updated.scope_config == unsafe
 
 
-def test_new_scope_config_rejects_unimplemented_robots_enforcement() -> None:
+def test_new_scope_config_accepts_static_robots_enforcement() -> None:
     values = ScopeConfig().to_dict()
     values["respect_robots_txt"] = True
 
-    with pytest.raises(
-        ScopeConfigValidationError,
-        match="robots.txt enforcement is not implemented",
-    ):
+    assert ScopeConfig.from_dict(values).respect_robots_txt is True
+    assert ScopeConfigPayload(**values).respect_robots_txt is True
+
+
+@pytest.mark.parametrize("render_mode", ["starting_page", "all_crawled_pages"])
+def test_robots_policy_rejects_unenforced_browser_combination(render_mode: str) -> None:
+    values = ScopeConfig().to_dict() | {"respect_robots_txt": True, "render_mode": render_mode}
+    with pytest.raises(ScopeConfigValidationError, match="requires render_mode=none"):
         ScopeConfig.from_dict(values)
-    with pytest.raises(ValidationError, match="robots.txt enforcement is not implemented"):
+    with pytest.raises(ValidationError, match="requires render_mode=none"):
         ScopeConfigPayload(**values)
 
 
@@ -353,10 +357,12 @@ def test_historical_robots_enabled_scan_remains_api_readable(db_session: Session
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("respect_robots", [False, True])
 async def test_valid_api_config_persists_and_executes_unchanged(
     db_session: Session,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    respect_robots: bool,
 ) -> None:
     factory = sessionmaker(bind=db_session.bind, autoflush=False, expire_on_commit=False)
     requested = {
@@ -368,6 +374,7 @@ async def test_valid_api_config_persists_and_executes_unchanged(
         "static_retry_max_delay_ms": 0,
         "concurrent_requests_per_host": 1,
         "allow_private_networks": True,
+        "respect_robots_txt": respect_robots,
     }
     with TestClient(_api_app(factory)) as client:
         response = client.post(
@@ -411,6 +418,65 @@ async def test_valid_api_config_persists_and_executes_unchanged(
     assert db_session.scalar(select(func.count(StaticFetchAttempt.id))) == 1
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("respect_robots", [False, True])
+async def test_api_to_worker_robots_policy_is_enforced_as_requested(
+    db_session: Session,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    respect_robots: bool,
+) -> None:
+    factory = sessionmaker(bind=db_session.bind, autoflush=False, expire_on_commit=False)
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(request.url.path)
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nDisallow: /")
+        return httpx.Response(200, headers={"content-type": "text/html"}, text="<p>Ready</p>")
+
+    class FixtureCrawler(StaticPageCrawler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr("app.services.scan_execution.StaticPageCrawler", FixtureCrawler)
+    monkeypatch.setattr(
+        "app.services.job_handlers.get_settings",
+        lambda: Settings(rendered_artifact_storage_root=tmp_path / "rendered"),
+    )
+    with TestClient(_api_app(factory)) as client:
+        response = client.post(
+            "/api/scans",
+            json={
+                "starting_url": "https://fixture.test/",
+                "scope_config": {
+                    "respect_robots_txt": respect_robots,
+                    "allow_private_networks": True,
+                    "max_pages": 1,
+                    "render_mode": "none",
+                },
+            },
+        )
+    assert response.status_code == 202
+    with factory() as db:
+        claimed = claim_next_job(db, worker_id="robots-worker", lease_seconds=30)
+    assert claimed is not None
+    await run_claimed_job(
+        session_factory=factory,
+        registry=build_handler_registry(factory, LocalContentStore(tmp_path / "html")),
+        claimed_job=claimed,
+        lease_seconds=30,
+    )
+    db_session.expire_all()
+    scan = db_session.get(Scan, response.json()["id"])
+    assert scan is not None
+    assert scan.status == ("completed_with_errors" if respect_robots else "completed")
+    assert scan.scope_config["respect_robots_txt"] is respect_robots
+    assert requested == (["/robots.txt"] if respect_robots else ["/"])
+    assert scan.static_request_attempt_count == (0 if respect_robots else 1)
+    assert db_session.scalar(select(func.count(RenderedObservation.id))) == 0
+
+
 def _api_app(factory) -> FastAPI:
     app = FastAPI()
     app.include_router(router)
@@ -432,7 +498,7 @@ def _numeric_value(name: str, value: int | float) -> dict[str, int | float]:
     return values
 
 
-def test_collection_capabilities_reports_robots_limit_without_side_effects() -> None:
+def test_collection_capabilities_reports_static_robots_contract_without_side_effects() -> None:
     """Clients must not infer robots enforcement just because the scope field exists."""
     app = FastAPI()
     app.include_router(router)
@@ -442,9 +508,10 @@ def test_collection_capabilities_reports_robots_limit_without_side_effects() -> 
     result = response.json()
     assert result["schema_version"] == 1
     assert result["static_scans_supported"] is True
-    assert result["robots_txt_enforced"] is False
-    assert "not implemented" in result["note"]
+    assert result["robots_txt_enforced"] is True
+    assert result["robots_txt_scope"] == "static_scan_requests"
+    assert result["robots_policy_version"] == "robots-policy-v1-static"
+    assert "render_mode=none" in result["note"]
     values = ScopeConfig().to_dict()
     values["respect_robots_txt"] = True
-    with pytest.raises(ScopeConfigValidationError, match="not implemented"):
-        ScopeConfig.from_dict(values)
+    assert ScopeConfig.from_dict(values).respect_robots_txt is True

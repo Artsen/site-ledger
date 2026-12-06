@@ -5,9 +5,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import cast
 
-CRAWL_POLICY_VERSION = "crawl-policy-v2-total-request-deadline"
-# Shared scan validation and capabilities source of truth: not yet implemented.
-ROBOTS_TXT_ENFORCED = False
+CRAWL_POLICY_VERSION = "crawl-policy-v3-static-robots"
+ROBOTS_POLICY_VERSION = "robots-policy-v1-static"
+# Only StaticPageCrawler enforces this policy; independent browser/Source collectors do not.
+ROBOTS_TXT_ENFORCED = True
 STARTING_URL_MAX_LENGTH = 2_048
 
 
@@ -110,9 +111,10 @@ def validate_crawl_config(values: Mapping[str, object]) -> None:
         if not isinstance(values.get(name), bool):
             raise ScopeConfigValidationError(f"{name} must be a boolean")
 
-    if values.get("respect_robots_txt") is True and not ROBOTS_TXT_ENFORCED:
+    if values.get("respect_robots_txt") is True and values.get("render_mode") != "none":
         raise ScopeConfigValidationError(
-            "respect_robots_txt cannot be enabled because robots.txt enforcement is not implemented"
+            "respect_robots_txt requires render_mode=none; robots.txt enforcement "
+            "is supported for static Scan requests only, not browser rendering"
         )
 
     initial_delay = cast(int, values["static_retry_initial_delay_ms"])

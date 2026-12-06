@@ -363,8 +363,8 @@ capture remains subject to documented Chromium DNS/connection timing limits. Rea
   evidence, but do not schedule future work or apply automatic stale/due policies.
 - There is no GSC, GA4, AI interpretation, full visual regression, or performance-regression engine.
 - Automated Accessibility evidence is useful test output, not WCAG certification.
-- Static crawling is sequential within a run; broad concurrent collection and robots enforcement
-  remain deferred.
+- Static crawling is sequential within a run. Optional robots.txt enforcement covers static Scan
+  requests; independent browser and Source collectors do not yet enforce that policy.
 - SQLite and local evidence stores impose practical limits on concurrent and very large workloads.
 - Graph responses are capped at 3,000 nodes and 10,000 edges; filters and focused neighborhoods are
   preferable for dense Sites. The optional 3D renderer is a large lazy-loaded bundle.
@@ -426,4 +426,14 @@ current capabilities.
 
 ### Static collection capability contract
 
-`GET /api/collection/capabilities` reports the collection policy supported by this Site Ledger build. As of this revision, `robots_txt_enforced` is **false**; new scans cannot enable `respect_robots_txt` because actual robots.txt enforcement has not been implemented. Client integrations must not advertise robots-aware collection or attempt to work around this limitation. The endpoint is read-only and doesn't queue jobs. [Issue #61](https://github.com/Artsen/site-ledger/issues/61) tracks this truthful contract; implementing enforcement is future work.
+`GET /api/collection/capabilities` reports `robots_txt_enforced: true` for **static Scan requests**.
+Clients can submit `respect_robots_txt: true` with `render_mode: "none"` to check robots rules before
+requesting a Page or following a redirect. Sending `false` explicitly bypasses those rules while
+retaining scope, network safety, cancellation, timeout, response-size and Page limits. The existing
+Site Ledger default remains `false` for compatibility; integrations can choose their own default.
+
+An unavailable robots policy leaves collection incomplete; it does not establish a website defect.
+Only complete successful robots responses and 404/410 responses allow collection. Browser and
+Source collectors remain outside this static policy. The endpoint is read-only and never queues
+work. See [Scan configuration policy](docs/scan-configuration-policy.md) for matching, cache,
+failure and evidence behavior, implemented under [issue #64](https://github.com/Artsen/site-ledger/issues/64).

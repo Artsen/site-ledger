@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.crawler.resource_classification import classify_response
+from app.crawler.robots_policy import RobotsDecision, RobotsPolicy
 from app.crawler.safe_fetch import (
     FetchLimits,
     RedirectFailureError,
@@ -60,6 +61,10 @@ TRANSIENT_FETCH_ERRORS = {
 }
 TEMPORARY_HTTP_STATUSES = {408, 425, 429, 502, 503, 504}
 BOUNDED_ERROR_MESSAGE_LENGTH = 8000
+
+
+class _CrawlCancelled(Exception):
+    """Cancellation at a robots lookup checkpoint, before the next Page request."""
 
 
 @dataclass(frozen=True)
@@ -116,6 +121,7 @@ class StaticPageCrawler:
         self._discovered_resource_ids: set[int] = set()
         self._resource_reference_occurrence_count = 0
         self._normalization_version = "url-normalization-v1"
+        self._robots: RobotsPolicy | None = None
 
     async def run(self, scan: Scan) -> None:
         await self._execute(scan, finalize=True)
@@ -129,6 +135,14 @@ class StaticPageCrawler:
         self._resource_reference_occurrence_count = 0
         self._normalization_version = scan.url_normalization_version
         config = ScopeConfig.from_dict(scan.scope_config)
+        self._robots = RobotsPolicy(
+            config,
+            transport=self.transport,
+            checkpoint=self._raise_if_cancelled,
+            after_fetch=lambda: self._sleep_with_cancellation(
+                config.delay_between_requests_ms / 1000, scan
+            ),
+        )
         scope = ScopeEngine(config, scan.starting_url, scan.url_normalization_version)
         initial = scope.evaluate(scan.starting_url)
         if initial.normalized is None or not initial.in_scope:
@@ -191,9 +205,13 @@ class StaticPageCrawler:
                         break
 
                 started_at = datetime.now(UTC)
-                attempt_snapshot, anchors, resource_references = await self._fetch_one(
-                    scan, item, config, scope, client
-                )
+                try:
+                    attempt_snapshot, anchors, resource_references = await self._fetch_one(
+                        scan, item, config, scope, client
+                    )
+                except _CrawlCancelled:
+                    scan.status = "cancelled"
+                    break
                 finished_at = datetime.now(UTC)
                 decision = _retry_decision(attempt_snapshot, config)
                 canonical = attempt_snapshot
@@ -203,15 +221,16 @@ class StaticPageCrawler:
                         raise RuntimeError("Static retry snapshot disappeared")
                     self._replace_snapshot_outcome(scan, existing, attempt_snapshot)
                     canonical = existing
-                self._record_attempt(
-                    scan,
-                    canonical,
-                    attempt_snapshot,
-                    attempt_number,
-                    started_at,
-                    finished_at,
-                    decision,
-                )
+                if attempt_snapshot.retrieval_method != "robots_policy_not_requested":
+                    self._record_attempt(
+                        scan,
+                        canonical,
+                        attempt_snapshot,
+                        attempt_number,
+                        started_at,
+                        finished_at,
+                        decision,
+                    )
                 if retry_work:
                     self.db.delete(attempt_snapshot)
 
@@ -304,8 +323,12 @@ class StaticPageCrawler:
         scope: ScopeEngine,
         client: httpx.AsyncClient | None,
     ) -> tuple[ResourceSnapshot, list[Any], list[Any]]:
-        resource = self._resource(item.normalized)
         try:
+            if self._robots is not None:
+                robots = await self._robots.check(item.requested_url)
+                if not robots.allowed:
+                    return self._record_robots_block(scan, item, robots), [], []
+            resource = self._resource(item.normalized)
             request_headers = representation_headers(config.user_agent)
             fingerprint = request_variant_fingerprint(request_headers)
             candidate = (
@@ -332,7 +355,7 @@ class StaticPageCrawler:
                     metadata_only_non_html=True,
                 ),
                 transport=self.transport,
-                redirect_validator=lambda url: _validate_redirect(scope, url),
+                redirect_validator=lambda url: self._validate_page_redirect(scope, url),
                 destination_validator=validate_public_destination,
                 client=client,
                 connection_pinning=self.transport is None,
@@ -563,6 +586,31 @@ class StaticPageCrawler:
             return self._record_failure(scan, item, "invalid_url", str(exc)), [], []
         except ValueError as exc:
             return self._record_failure(scan, item, "invalid_url", str(exc)), [], []
+
+    async def _validate_page_redirect(
+        self, scope: ScopeEngine, url: str
+    ) -> tuple[bool, str | None, str | None, str | None]:
+        result = await _validate_redirect(scope, url)
+        if not result[0] or self._robots is None:
+            return result
+        robots = await self._robots.check(result[3] or url)
+        if not robots.allowed:
+            return False, robots.error_type, robots.message, result[3]
+        return result
+
+    def _record_robots_block(
+        self, scan: Scan, item: CrawlItem, decision: RobotsDecision
+    ) -> ResourceSnapshot:
+        snapshot = self._record_failure(
+            scan, item, decision.error_type or "robots_unavailable", decision.message or ""
+        )
+        # A policy outcome is not a fetched Page or a failed HTTP attempt. Keep the
+        # collection diagnostic without copying robots HTTP status/body onto the Page.
+        snapshot.retrieval_method = "robots_policy_not_requested"
+        snapshot.parse_method = "not_applicable"
+        snapshot.response_body_state = "not_available"
+        snapshot.network_bytes_transferred = 0
+        return snapshot
 
     def _persist_anchors(
         self,
@@ -865,6 +913,10 @@ class StaticPageCrawler:
 
     def _cancel_requested(self) -> bool:
         return bool(self.should_cancel and self.should_cancel())
+
+    def _raise_if_cancelled(self) -> None:
+        if self._cancel_requested():
+            raise _CrawlCancelled
 
     def _commit(self) -> None:
         if self.fence_domain_mutation is not None:
