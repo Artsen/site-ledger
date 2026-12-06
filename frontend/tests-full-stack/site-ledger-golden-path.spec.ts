@@ -474,7 +474,9 @@ test("real Site Ledger stack preserves and compares deterministic crawl evidence
   await expect(page.getByRole("heading", { name: `Scan ${scan1Id} to Scan ${scan2Id}` })).toBeVisible();
   await expect(page.getByText("scan-comparison-v3", { exact: true })).toBeVisible();
   await page.getByRole("tab", { name: /^Pages/ }).click();
-  await page.getByLabel("Show all Pages").check();
+  await page.getByLabel("Show all Pages").click();
+  await expect(page.getByLabel("Show all Pages")).toBeChecked();
+  await expect(page).toHaveURL(/comparison_show_all=true/);
   await page.getByRole("table").getByRole("link", { name: `${fixtureUrl}/`, exact: true }).click();
   await expect(page.getByText("Substantive Change", { exact: true })).toBeVisible();
   await expect(page.getByText("Changed", { exact: true }).first()).toBeVisible();
