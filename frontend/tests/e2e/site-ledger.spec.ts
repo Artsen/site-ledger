@@ -844,8 +844,15 @@ test("terminal Scan projections switch from fallback and preserve ready results 
   currentBuild = 9;
   await page.reload();
   await expect(page.getByText("Optimized results ready")).toBeVisible();
+  const secondPageResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/scans/1/pages" && url.searchParams.get("offset") === "50";
+  });
   await page.getByRole("button", { name: "Go to Page 2" }).first().click();
   await expect(page).toHaveURL(/pages_offset=50/);
+  expect((await secondPageResponse).ok()).toBe(true);
+  // URL navigation can finish before the new query replaces the previous page's rows.
+  await expect(page.locator('a[href="/scans/1/pages/51"]')).toBeVisible();
   const requestsBeforeFocus = pageRequests;
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await page.waitForTimeout(300);
@@ -1055,8 +1062,12 @@ test("deterministic Scan comparison selects direction, filters, and sorts neutra
   await expect(page).toHaveURL(/comparison_sort=url/);
   await page.getByLabel("Presence filter").selectOption("not_observed_in_target");
   await expect(page).toHaveURL(/comparison_presence=not_observed_in_target/);
-  await page.getByLabel("Show all Pages").check();
+  await expect(page.getByLabel("Presence filter")).toHaveValue("not_observed_in_target");
+  await page.getByLabel("Show all Pages").click();
+  await expect(page.getByLabel("Show all Pages")).toBeChecked();
   await expect(page).toHaveURL(/comparison_show_all=true/);
+  await expect(page).toHaveURL(/comparison_presence=not_observed_in_target/);
+  await expect(page).toHaveURL(/comparison_sort=url/);
 });
 
 async function captureReadmeScreenshot(page: Page, outputDir: string, filename: string) {
