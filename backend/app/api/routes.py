@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.browser.config import capabilities as render_capabilities_data
-from app.crawler.config import ROBOTS_TXT_ENFORCED
+from app.crawler.config import CRAWL_POLICY_VERSION, ROBOTS_POLICY_VERSION, ROBOTS_TXT_ENFORCED
 from app.database import get_db
 from app.models import (
     BackgroundJob,
@@ -270,11 +270,12 @@ def collection_capabilities() -> dict[str, object]:
         "schema_version": 1,
         "static_scans_supported": True,
         "robots_txt_enforced": ROBOTS_TXT_ENFORCED,
-        "note": (
-            "Robots.txt enforcement is supported."
-            if ROBOTS_TXT_ENFORCED
-            else "Robots.txt enforcement is not implemented; robots-aware scans are unavailable."
-        ),
+        "crawl_policy_version": CRAWL_POLICY_VERSION,
+        "robots_policy_version": ROBOTS_POLICY_VERSION,
+        "robots_txt_scope": "static_scan_requests",
+        "note": "Static Scans can enforce robots.txt when respect_robots_txt=true and "
+        "render_mode=none. False explicitly bypasses robots rules. "
+        "Independent browser and Source collectors do not enforce this policy.",
     }
 
 

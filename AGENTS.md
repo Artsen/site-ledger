@@ -68,6 +68,7 @@ Implemented capabilities include:
 
 - Saved Sites and reusable scope.
 - Static HTML scans.
+- Optional robots.txt enforcement for static Scan requests, with an explicit per-Scan bypass.
 - Durable background jobs.
 - Sitemap, robots-discovered sitemap, and manual URL Sources.
 - Immutable refresh-scoped sitemap membership evidence and composite Scan + sitemap Finding
@@ -127,6 +128,8 @@ behavior. Keep storage behind the existing content-store abstraction.
 - crawler.url_normalizer owns URL normalization.
 - crawler.config owns authoritative static/general Scan bounds and runtime validation.
 - crawler.scope owns deterministic scope decisions.
+- crawler.robots_rules owns pure robots rule matching; crawler.robots_policy owns bounded,
+  scan-local origin policy fetching. This policy applies only to static Scan requests.
 - crawler.security and crawler.safe_fetch own the SSRF and bounded-fetch boundary.
 - crawler.html_parser owns best-effort static HTML extraction.
 - crawler.static_crawler owns breadth-first collection and observation persistence.
@@ -265,6 +268,10 @@ The crawler performs breadth-first HTTP GET traversal. It must:
 - Never submit forms or execute JavaScript.
 - Preserve redirect chains and re-evaluate scope after each redirect.
 - Validate each destination against SSRF protections.
+- When `respect_robots_txt=true`, check robots rules before initial Page requests, redirects,
+  and conditional revalidation; require `render_mode=none` until browser enforcement exists.
+- A robots-policy block is incomplete collection, not evidence that the Page failed HTTP or is
+  low quality. Never copy a robots response status/body onto a Page or invent a Page fetch attempt.
 - Record nofollow and noindex without treating either as an automatic crawl exclusion.
 - Save partial observations when individual Pages fail.
 - Deduplicate fetches by normalized URL.
@@ -575,6 +582,13 @@ Do not disable checks or weaken tests to force passing results.
   settings. New work must reject a requested safety behavior when the runtime cannot enforce it.
 - Static request timeout means one aggregate wall-clock budget across redirects and body streaming,
   not a fresh timeout for each network operation.
+- `crawl-policy-v3-static-robots` adds opt-in static enforcement without changing historical Scan
+  configuration. Robots lookup uses a separate bounded request, at most 500 KiB per response and
+  64 origins per Scan, with no cache entry older than 24 hours. Only a usable complete 2xx robots
+  response or 404/410 permits a Page request; other access failures remain `robots_unavailable`.
+- `respect_robots_txt=false` bypasses only robots rules. Scope, destination safety, response bounds,
+  timeouts, delays, cancellation and execution-ownership checks still apply. Independent Source,
+  Render, Performance and Accessibility collectors do not inherit static robots enforcement.
 - Never silently truncate parser anchors or resource-reference evidence. A future fanout bound
   requires explicit persisted truncation state and counts before it may drop occurrences.
 - Preserve database and local-data compatibility.

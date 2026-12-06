@@ -63,6 +63,9 @@ Observation where the implementation names would be unnecessarily technical.
   HTTP and TLS hostname identity.
 - crawler.safe_fetch performs bounded HTTP GET requests, disables ambient proxies, and validates
   redirects.
+- crawler.robots_rules matches robots groups and paths without network access.
+- crawler.robots_policy fetches and caches bounded per-origin robots rules for static Scans.
+  Respectful Scans check initial and redirect targets; explicit bypass keeps all other limits.
 - crawler.html_parser extracts head metadata, anchors, and embedded Resource references from
   best-effort HTML.
 - crawler.canonical_document extracts the bounded Structured Content V2 canonical IR and renders
@@ -105,6 +108,10 @@ the previous ready build current. See [Scan projections](scan-projections.md).
 The crawler does not execute JavaScript, submit forms, forward cookies, or send user credentials.
 Only HTTP and HTTPS are supported. Redirects are followed manually so every destination is checked
 against scope and network-safety rules before another request is sent.
+Optional robots enforcement applies only to static Scan requests, including conditional
+revalidation. It rejects simultaneous browser rendering until that collector can enforce the same
+policy. Source and independent browser collectors remain separate. See
+[Scan configuration policy](scan-configuration-policy.md).
 
 Response bodies are streamed. Content-Length is checked when available and streamed bytes are
 counted, so oversized responses stop before storage and are recorded as response_too_large. The

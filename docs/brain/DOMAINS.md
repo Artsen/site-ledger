@@ -75,7 +75,7 @@ Normalized resource identity is explicitly versioned; historical identities are 
 
 ## Static Scan (`static-scan`)
 
-Deterministic static crawl records durable fetch attempts, snapshots, occurrences, resource identities, Page membership, and Render target-selection provenance.
+Deterministic static crawl records durable fetch attempts, snapshots, occurrences, resource identities, Page membership, and Render target-selection provenance. Optional bounded robots policy gates initial and redirected static requests without changing independent collectors.
 
 **Type:** `domain`
 **State layer:** `evidence`
@@ -83,6 +83,9 @@ Deterministic static crawl records durable fetch attempts, snapshots, occurrence
 **Canonical paths:**
 - `backend/app/services/scan_execution.py`
 - `backend/app/crawler/static_crawler.py`
+- `backend/app/crawler/robots_policy.py`
+- `backend/app/crawler/robots_rules.py`
+- `docs/scan-configuration-policy.md`
 - `backend/app/services/scan_queries.py`
 - `backend/app/services/scan_render_authority.py`
 - `backend/app/models/resources.py`

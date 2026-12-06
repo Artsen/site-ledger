@@ -21,11 +21,15 @@ Then, for a specific job type, add that domain's service/model/tests.
 - `backend/app/services/scan_execution.py`
 - `backend/app/crawler/static_crawler.py`
 - `backend/app/crawler/safe_fetch.py`
+- `backend/app/crawler/robots_policy.py`
+- `backend/app/crawler/robots_rules.py`
+- `docs/scan-configuration-policy.md`
 - `backend/app/services/repositories.py`
 - `backend/app/models/resources.py`
 - `docs/architecture.md`
 - `docs/page-history-and-reuse.md`
 - relevant `backend/tests/test_static_crawler.py`
+- `backend/tests/test_static_robots.py` and `backend/tests/test_robots_rules.py` for robots policy
 
 ## Network / SSRF / private destination rules
 

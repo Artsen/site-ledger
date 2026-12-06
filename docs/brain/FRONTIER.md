@@ -33,6 +33,12 @@ results. No migration, backfill, or counter synchronization was introduced.
 
 ## Next architectural work
 
+Static Scans now support opt-in robots.txt enforcement and an explicit bypass. This policy is
+bounded and cached per origin within one Scan, with rules checked before initial Page requests and
+redirect targets. Simultaneous rendering is rejected for respectful Scans. Extending robots policy
+to Source refreshes and independent browser collectors remains future work; it must not be inferred
+from the static capability endpoint.
+
 Broader non-binding direction remains:
 
 - decompose `backend/app/api/routes.py`;
