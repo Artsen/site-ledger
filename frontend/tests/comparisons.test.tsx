@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { transferableAbortController } from "node:util";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SiteComparisonsPanel } from "../src/components/SiteComparisonsPanel";
@@ -77,9 +78,14 @@ const comparison = {
 };
 
 describe("Scan comparison workspace", () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
 
   beforeEach(() => {
+    // The data router's native Request requires a signal from Node's AbortController.
+    vi.stubGlobal("AbortController", transferableAbortController().constructor);
     vi.clearAllMocks();
     api.listSiteScans.mockResolvedValue({ items: scans, total: 2, limit: 250, offset: 0 });
     api.listComparisons.mockResolvedValue({ items: [], total: 0, limit: 100, offset: 0 });
@@ -135,9 +141,40 @@ describe("Scan comparison workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sort URL ascending" }));
     await waitFor(() => expect(api.listComparisonPages).toHaveBeenLastCalledWith("1", "7", expect.stringContaining("sort=url")));
   });
+
+  it("preserves sorting and filters when controls change before a pending navigation renders", async () => {
+    api.listComparisons.mockResolvedValue({ items: [comparison], total: 1, limit: 100, offset: 0 });
+    const { router } = renderPanel("/sites/1?tab=comparisons&comparison_id=7&comparison_tab=pages");
+    expect(await screen.findByText("Not Observed In Target")).toBeInTheDocument();
+
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: "Sort URL ascending" }));
+      fireEvent.change(screen.getByLabelText("Presence filter"), { target: { value: "not_observed_in_target" } });
+      fireEvent.click(screen.getByLabelText("Show all Pages"));
+    });
+
+    await waitFor(() => {
+      const params = new URLSearchParams(router.state.location.search);
+      expect(params.get("comparison_sort")).toBe("url");
+      expect(params.get("comparison_direction")).toBe("asc");
+      expect(params.get("comparison_presence")).toBe("not_observed_in_target");
+      expect(params.get("comparison_show_all")).toBe("true");
+      expect(screen.getByLabelText("Presence filter")).toHaveValue("not_observed_in_target");
+      expect(screen.getByLabelText("Show all Pages")).toBeChecked();
+      const query = new URLSearchParams(api.listComparisonPages.mock.lastCall?.[2]);
+      expect(query.get("sort")).toBe("url");
+      expect(query.get("direction")).toBe("asc");
+      expect(query.get("presence")).toBe("not_observed_in_target");
+      expect(query.get("show_all")).toBe("true");
+      expect(query.get("changed_only")).toBe("false");
+    });
+  });
 });
 
 function renderPanel(initialEntry: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  return render(<MemoryRouter initialEntries={[initialEntry]}><QueryClientProvider client={client}><SiteComparisonsPanel site={{ id: 1, name: "Example", base_url: "https://example.com/", display_timezone: "America/New_York" } as Site} /></QueryClientProvider></MemoryRouter>);
+  const router = createMemoryRouter([
+    { path: "/sites/:siteId", element: <SiteComparisonsPanel site={{ id: 1, name: "Example", base_url: "https://example.com/", display_timezone: "America/New_York" } as Site} /> },
+  ], { initialEntries: [initialEntry] });
+  return { ...render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>), router };
 }
