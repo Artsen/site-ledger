@@ -422,3 +422,8 @@ current capabilities.
 - [Context packs](docs/brain/CONTEXT_PACKS.md)
 - [Invariants](docs/brain/INVARIANTS.md)
 - [Current development frontier](docs/brain/FRONTIER.md)
+
+
+### Static collection capability contract
+
+`GET /api/collection/capabilities` reports the collection policy supported by this Site Ledger build. As of this revision, `robots_txt_enforced` is **false**; new scans cannot enable `respect_robots_txt` because actual robots.txt enforcement has not been implemented. Client integrations must not advertise robots-aware collection or attempt to work around this limitation. The endpoint is read-only and doesn't queue jobs. [Issue #61](https://github.com/Artsen/site-ledger/issues/61) tracks this truthful contract; implementing enforcement is future work.

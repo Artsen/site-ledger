@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from typing import cast
 
 CRAWL_POLICY_VERSION = "crawl-policy-v2-total-request-deadline"
+# Shared scan validation and capabilities source of truth: not yet implemented.
+ROBOTS_TXT_ENFORCED = False
 STARTING_URL_MAX_LENGTH = 2_048
 
 
@@ -108,7 +110,7 @@ def validate_crawl_config(values: Mapping[str, object]) -> None:
         if not isinstance(values.get(name), bool):
             raise ScopeConfigValidationError(f"{name} must be a boolean")
 
-    if values.get("respect_robots_txt") is True:
+    if values.get("respect_robots_txt") is True and not ROBOTS_TXT_ENFORCED:
         raise ScopeConfigValidationError(
             "respect_robots_txt cannot be enabled because robots.txt enforcement is not implemented"
         )
