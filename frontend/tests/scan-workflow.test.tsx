@@ -819,8 +819,8 @@ describe("scan results workflow", () => {
     fireEvent.change(screen.getByLabelText("Graph mode"), { target: { value: "3d" } });
     await waitFor(() => {
       expect(api.getScanGraph.mock.calls.some((call) => call[0] === "1" && String(call[1]).includes("max_nodes=100") && String(call[1]).includes("max_edges=250"))).toBe(true);
+      expect(screen.getByLabelText("Graph mode")).toHaveValue("3d");
     });
-    expect(screen.getByLabelText("Graph mode")).toHaveValue("3d");
 
     fireEvent.change(screen.getByLabelText("Search graph nodes"), { target: { value: "pricing" } });
     await waitFor(() => expect(screen.getAllByText("Pricing").length).toBeGreaterThan(0));
