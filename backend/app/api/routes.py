@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.browser.config import capabilities as render_capabilities_data
+from app.crawler.config import ROBOTS_TXT_ENFORCED
 from app.database import get_db
 from app.models import (
     BackgroundJob,
@@ -259,6 +260,21 @@ def health(db: DbSession) -> dict[str, object]:
             "migration_id": identity.active_migration_id,
             "migration_status": identity.migration_status,
         },
+    }
+
+
+@router.get("/collection/capabilities")
+def collection_capabilities() -> dict[str, object]:
+    """Advertise what static collection actually enforces, not what it accepts in a schema."""
+    return {
+        "schema_version": 1,
+        "static_scans_supported": True,
+        "robots_txt_enforced": ROBOTS_TXT_ENFORCED,
+        "note": (
+            "Robots.txt enforcement is supported."
+            if ROBOTS_TXT_ENFORCED else
+            "Robots.txt enforcement is not implemented; robots-aware scans are unavailable."
+        ),
     }
 
 

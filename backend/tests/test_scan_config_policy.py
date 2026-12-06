@@ -430,3 +430,21 @@ def _numeric_value(name: str, value: int | float) -> dict[str, int | float]:
     elif name == "static_retry_max_delay_ms":
         values["static_retry_initial_delay_ms"] = value if value < 500 else 500
     return values
+
+
+def test_collection_capabilities_reports_robots_limit_without_side_effects() -> None:
+    """Clients must not infer robots enforcement just because the scope field exists."""
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as client:
+        response = client.get("/api/collection/capabilities")
+    assert response.status_code == 200
+    result = response.json()
+    assert result["schema_version"] == 1
+    assert result["static_scans_supported"] is True
+    assert result["robots_txt_enforced"] is False
+    assert "not implemented" in result["note"]
+    values = ScopeConfig().to_dict()
+    values["respect_robots_txt"] = True
+    with pytest.raises(ScopeConfigValidationError, match="not implemented"):
+        ScopeConfig.from_dict(values)
