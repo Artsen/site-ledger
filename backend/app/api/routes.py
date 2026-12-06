@@ -272,8 +272,8 @@ def collection_capabilities() -> dict[str, object]:
         "robots_txt_enforced": ROBOTS_TXT_ENFORCED,
         "note": (
             "Robots.txt enforcement is supported."
-            if ROBOTS_TXT_ENFORCED else
-            "Robots.txt enforcement is not implemented; robots-aware scans are unavailable."
+            if ROBOTS_TXT_ENFORCED
+            else "Robots.txt enforcement is not implemented; robots-aware scans are unavailable."
         ),
     }
 
