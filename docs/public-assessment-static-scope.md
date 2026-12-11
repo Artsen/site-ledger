@@ -78,3 +78,38 @@ configuration, and the gate cannot certify an implementation from a
 blocked browser. Syntax checked locally; actual integrated browser
 execution remains pending. API/worker version freezing, complete network
 isolation coverage and full regression remain separate gates.
+
+## Socket-level redirect regression — December 11, 2026
+
+The static fetcher now explicitly disables HTTPX automatic redirects at each
+stream request, rather than relying on the client's default setting. This
+preserves the fetcher's own per-hop validation, including the no-redirect
+budget for ordinary and both frozen static-policy versions. The existing
+production crawler creates its client with redirects disabled; the reproduced
+failure concerns a supplied client with automatic redirects enabled.
+
+Run on the complete checkout:
+
+    cd backend
+    python -m pytest -q tests/test_public_assessment_wire.py
+
+Executed a real disposable loopback HTTP server with the actual SafeHttpFetcher,
+pinned HTTPX transport, destination validation and scope classifier. Before the
+fix: two passed, two failed. The supplied redirect-following client reached a
+restricted query destination, and the zero-hop budget was ignored. After the
+fix: all four passed (no skips). Server-observed positive controls included a
+permitted intermediate redirect and ordinary asset retrieval. The fixture also
+checks default private-network denial and retention of the historical v1 path
+vocabulary. Only fixture-specific requests enable private-network access.
+HTTPX 0.28.1, httpcore 1.0.9. No public site was contacted.
+
+Selected-module execution only: the baseline fetcher, scope classifier,
+pinned transport, destination validator and settings source hashes matched
+the pinned Git blobs. The resource classifier dependency was reconstructed
+but not hash-matched; the executed full-body fetch path does not invoke it.
+The changed fetcher and test must match the published Git blobs. Full crawler,
+robots, API/worker integration, and full-checkout regressions remain open.
+The local positive HTTP control returned 200; Chromium again failed with
+ERR_BLOCKED_BY_ADMINISTRATOR before reaching the local fixture. The browser
+release gate has not passed. This patch is not all-hop browser interception
+or an authorization to release the assessment collection hold.

@@ -158,7 +158,11 @@ class SafeHttpFetcher:
                     )
             await self._validate_destination(current_url)
             client.cookies.clear()
-            async with client.stream("GET", current_url, headers=request_headers) as response:
+            # Never inherit redirect behavior from a supplied client. Every
+            # hop must return to this loop for scope and destination checks.
+            async with client.stream(
+                "GET", current_url, headers=request_headers, follow_redirects=False
+            ) as response:
                 if response.status_code not in REDIRECT_STATUSES:
                     (
                         content,
