@@ -3,6 +3,7 @@
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
+from typing import Any
 
 import httpx
 import pytest
@@ -133,3 +134,30 @@ async def test_default_network_policy_denies_loopback(wire: tuple[str, list[str]
     with pytest.raises(UnsafeDestinationError):
         await SafeHttpFetcher(limits(allow_private=False)).get(base + "/public")
     assert seen == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "defaults",
+    [
+        {"params": {"add-to-cart": "42"}},
+        {"params": {"benign": "fixture"}},
+        {"auth": ("fixture-user", "fixture-password")},
+        {"headers": {"Authorization": "Basic Zml4dHVyZQ=="}},
+        {"headers": {"Cookie": "fixture=1"}},
+        {"headers": {"Host": "different.example.org"}},
+    ],
+)
+async def test_inherited_client_defaults_cannot_mutate_scope(
+    wire: tuple[str, list[str]], defaults: dict[str, Any]
+) -> None:
+    base, seen = wire
+    async with httpx.AsyncClient(
+        transport=PinnedAsyncHTTPTransport(allow_private_networks=True),
+        trust_env=False,
+        **defaults,
+    ) as client:
+        fetcher = SafeHttpFetcher(limits(), client=client, connection_pinning=True)
+        with pytest.raises(ValueError, match="Supplied crawler client"):
+            await fetcher.get(base + "/public")
+        assert seen == []

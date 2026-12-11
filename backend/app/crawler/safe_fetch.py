@@ -157,6 +157,12 @@ class SafeHttpFetcher:
                         "scope_excluded", denied, current_url, None, None, redirect_chain
                     )
             await self._validate_destination(current_url)
+            # Supplied clients are connection-pool adapters, not a way to add
+            # query parameters, authentication or another Host to a scoped URL.
+            if client.params or client.auth is not None or any(
+                name in client.headers for name in FORBIDDEN_CALLER_HEADERS | {"host"}
+            ):
+                raise ValueError("Supplied crawler client must use anonymous, unmodified URLs")
             client.cookies.clear()
             # Never inherit redirect behavior from a supplied client. Every
             # hop must return to this loop for scope and destination checks.

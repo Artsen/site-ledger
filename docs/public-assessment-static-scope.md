@@ -113,3 +113,23 @@ The local positive HTTP control returned 200; Chromium again failed with
 ERR_BLOCKED_BY_ADMINISTRATOR before reaching the local fixture. The browser
 release gate has not passed. This patch is not all-hop browser interception
 or an authorization to release the assessment collection hold.
+
+### Inherited client defaults
+
+The same socket fixture exposed a second admission gap: HTTPX merges
+client-level parameters and headers into the request after URL admission.
+A client configured with an action query can therefore change the request
+without changing the URL checked by the policy. Supplied client-level auth
+or Host/cookie/authorization headers likewise conflict with the anonymous
+collection contract. Reject these defaults immediately before every
+outgoing stream request. Even benign default query parameters are rejected
+rather than silently changing the authorized document identity. The
+existing crawler uses a connection-pool client without these defaults.
+
+Six new parameterized socket regressions failed before the change (the
+fixture received a request in each case), then all ten wire cases passed
+after the change. Check exact changed source/test blobs. No production
+credentials or public traffic were used. Injected clients/transports and
+their hooks remain trusted application code, not a sandbox for arbitrary
+Python; this is not a general proof of credential-free browser traffic.
+The browser/API release hold remains.
