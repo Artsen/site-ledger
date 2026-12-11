@@ -94,7 +94,9 @@ def _add_seed(
     entry: UrlSourceEntry | None = None,
     max_queued: int | None = None,
 ) -> ScanSeed | None:
-    result = scope.evaluate(requested_url)
+    # Inspect retained source URL before using its possibly query-stripped identity.
+    raw_result = scope.evaluate(raw_url) if scope.config.public_assessment_policy is not None else None
+    result = raw_result if raw_result is not None and not raw_result.in_scope else scope.evaluate(requested_url)
     normalized_url = result.normalized.normalized_url if result.normalized else None
     key = result.site_policy_key or normalized_url or f"invalid:{entry.id if entry else raw_url}"
     seed = seeds_by_url.get(key)

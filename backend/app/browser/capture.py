@@ -102,6 +102,8 @@ class BrowserRenderer:
         starting_url: str,
         normalization_version: str = URL_NORMALIZATION_V1_VERSION,
     ):
+        if config.public_assessment_policy is not None:
+            raise ValueError("Static assessment scope does not authorize browser requests")
         self.config = config
         self.scope = ScopeEngine(config, starting_url, normalization_version)
         self._playwright: Any = None

@@ -11,6 +11,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.crawler.public_assessment_scope import exclusion
 from app.crawler.resource_classification import classify_response
 from app.crawler.robots_policy import RobotsDecision, RobotsPolicy
 from app.crawler.safe_fetch import (
@@ -324,6 +325,10 @@ class StaticPageCrawler:
         client: httpx.AsyncClient | None,
     ) -> tuple[ResourceSnapshot, list[Any], list[Any]]:
         try:
+            if config.public_assessment_policy is not None:
+                denied = exclusion(item.requested_url)
+                if denied:
+                    return self._record_failure(scan, item, "scope_excluded", denied), [], []
             if self._robots is not None:
                 robots = await self._robots.check(item.requested_url)
                 if not robots.allowed:
@@ -353,6 +358,7 @@ class StaticPageCrawler:
                     user_agent=config.user_agent,
                     allow_private_networks=config.allow_private_networks,
                     metadata_only_non_html=True,
+                    public_assessment_policy=config.public_assessment_policy,
                 ),
                 transport=self.transport,
                 redirect_validator=lambda url: self._validate_page_redirect(scope, url),

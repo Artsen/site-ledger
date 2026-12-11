@@ -110,6 +110,13 @@ class ScopeConfigPayload(BaseModel):
     render_max_total_network_bytes: int = DEFAULTS.render_max_total_network_bytes
     render_max_resource_bytes: int = DEFAULTS.render_max_resource_bytes
 
+    @model_validator(mode="before")
+    @classmethod
+    def reject_unreleased_assessment_policy(cls, value: Any) -> Any:
+        if isinstance(value, dict) and "public_assessment_policy" in value:
+            raise ValueError("Public assessment policy is not available through the API yet")
+        return value
+
     @model_validator(mode="after")
     def validate_rendering(self) -> "ScopeConfigPayload":
         values = self.model_dump()

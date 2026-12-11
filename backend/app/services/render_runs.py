@@ -148,6 +148,8 @@ def create_rerender_run(
 
 def create_scan_render_run(db: Session, scan: Scan, snapshots: list[ResourceSnapshot]) -> RenderRun:
     config = ScopeConfig.from_dict(scan.scope_config)
+    if config.public_assessment_policy is not None:
+        raise ValueError("Static assessment scope does not authorize a render Run")
     configuration = config.to_dict()
     configuration["render_mode"] = "all_eligible"
     configuration["render_max_pages"] = len(snapshots)
@@ -217,6 +219,8 @@ def _effective_configuration(
     if unknown:
         raise ValueError(f"Unsupported render configuration: {', '.join(sorted(unknown))}.")
     values = ScopeConfig.from_dict(site.scope_config).to_dict()
+    if values.get("public_assessment_policy") is not None:
+        raise ValueError("Static assessment scope does not authorize a render Run")
     values.update(overrides)
     values["render_mode"] = "all_eligible"
     values["render_max_pages"] = target_count

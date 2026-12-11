@@ -8,6 +8,7 @@ from app.crawler.config import (
     validate_crawl_config,
     validate_starting_url_length,
 )
+from app.crawler.public_assessment_scope import exclusion
 from app.crawler.url_normalizer import (
     URL_NORMALIZATION_V1_VERSION,
     URL_NORMALIZATION_V2_VERSION,
@@ -43,6 +44,7 @@ class ScopeConfig:
     max_redirects: int = 10
     enable_http_revalidation: bool = True
     enable_parse_reuse: bool = True
+    public_assessment_policy: str | None = None
     render_mode: str = DEFAULTS.render_mode
     render_max_pages: int = DEFAULTS.render_max_pages
     render_viewport_width: int = DEFAULTS.render_viewport_width
@@ -99,6 +101,8 @@ class ScopeConfig:
             "enable_http_revalidation": self.enable_http_revalidation,
             "enable_parse_reuse": self.enable_parse_reuse,
         }
+        if self.public_assessment_policy is not None:
+            result["public_assessment_policy"] = self.public_assessment_policy
         for name in self.__dataclass_fields__:
             if name.startswith("render_"):
                 result[name] = getattr(self, name)
@@ -131,6 +135,10 @@ class ScopeEngine:
     def evaluate(
         self, raw_url: str, base_url: str | None = None, seen: set[str] | None = None
     ) -> ScopeResult:
+        if self.config.public_assessment_policy is not None:
+            denied = exclusion(raw_url, base_url)
+            if denied:
+                return ScopeResult("excluded_path", False, exclusion_reason=denied)
         try:
             normalized = self._normalize(raw_url, base_url)
         except (UrlNormalizationError, ValueError) as exc:

@@ -7,6 +7,7 @@ from urllib.parse import urljoin
 
 import httpx
 
+from app.crawler.public_assessment_scope import VERSION as STATIC_ASSESSMENT_POLICY, exclusion
 from app.crawler.resource_classification import classify_response
 from app.crawler.secure_transport import PinnedAsyncHTTPTransport
 from app.crawler.security import validate_destination_url, validate_public_destination
@@ -40,6 +41,11 @@ class FetchLimits:
     user_agent: str
     allow_private_networks: bool = False
     metadata_only_non_html: bool = False
+    public_assessment_policy: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.public_assessment_policy not in (None, STATIC_ASSESSMENT_POLICY):
+            raise ValueError("Unsupported public assessment policy")
 
 
 @dataclass(frozen=True)
@@ -144,6 +150,12 @@ class SafeHttpFetcher:
         redirect_chain: list[dict[str, Any]] = []
 
         for _hop in range(self.limits.max_redirects + 1):
+            if self.limits.public_assessment_policy is not None:
+                denied = exclusion(current_url)
+                if denied:
+                    raise RedirectFailureError(
+                        "scope_excluded", denied, current_url, None, None, redirect_chain
+                    )
             await self._validate_destination(current_url)
             client.cookies.clear()
             async with client.stream("GET", current_url, headers=request_headers) as response:
@@ -192,6 +204,13 @@ class SafeHttpFetcher:
                         _sanitized_response_headers(response.headers),
                         redirect_chain,
                     ) from exc
+                if self.limits.public_assessment_policy is not None:
+                    denied = exclusion(resolved_url)
+                    if denied:
+                        raise RedirectFailureError(
+                            "scope_excluded", denied, str(response.url), response.status_code,
+                            _sanitized_response_headers(response.headers), redirect_chain,
+                        )
                 if self.redirect_validator is not None:
                     ok, error_type, message, normalized_url = await self.redirect_validator(
                         resolved_url
