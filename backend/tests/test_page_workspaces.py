@@ -220,6 +220,7 @@ def test_page_delete_rejects_wrong_site_atomically(db_session) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("example_dns")
 async def test_page_delete_between_real_scans_recreates_clean_workspace(
     db_session, tmp_path
 ) -> None:
@@ -312,6 +313,7 @@ async def test_page_delete_between_real_scans_recreates_clean_workspace(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("example_dns")
 async def test_page_remove_between_real_scans_stays_suppressed_with_organization(
     db_session, tmp_path
 ) -> None:
