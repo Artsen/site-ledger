@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from app.browser.task_probe import IMAGE_TYPES, MANIFEST_TYPE, MODES as TASK_PROBE_MODES
+from app.browser.task_probe_fence import FENCE_VERSION
 from app.browser.task_probe_scope import SCOPE_VERSION
 
 RENDER_MODES = ("none", "starting_page", "all_eligible")
@@ -93,6 +94,7 @@ def capabilities() -> dict[str, Any]:
         "artifact_types": list(ARTIFACT_TYPES),
         "task_probe_modes": list(TASK_PROBE_MODES),
         "task_probe_scope_version": SCOPE_VERSION,
+        "task_probe_fence_version": FENCE_VERSION,
         "allowed_request_methods": ["GET", "HEAD", "OPTIONS"],
         "service_workers": "blocked",
     }

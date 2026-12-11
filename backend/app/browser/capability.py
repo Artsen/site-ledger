@@ -6,6 +6,7 @@ from typing import Any
 
 from app.browser.config import BROWSER_POLICY_VERSION
 from app.browser.task_probe import MODES as TASK_PROBE_MODES
+from app.browser.task_probe_fence import FENCE_VERSION
 from app.browser.task_probe_scope import SCOPE_VERSION
 
 
@@ -23,6 +24,7 @@ def worker_browser_capability() -> dict[str, Any]:
                 "browser_policy_version": BROWSER_POLICY_VERSION,
                 "task_probe_modes": list(TASK_PROBE_MODES),
                 "task_probe_scope_version": SCOPE_VERSION,
+                "task_probe_fence_version": FENCE_VERSION,
             }
             if executable.is_file():
                 browser = runtime.chromium.launch(headless=True)

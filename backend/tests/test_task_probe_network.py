@@ -12,6 +12,7 @@ import pytest
 
 from app.browser.capture import BrowserRenderer
 from app.browser.task_probe import IMAGE_TYPES, MANIFEST_TYPE
+from app.browser.task_probe_fence import FENCE_VERSION
 from app.crawler.scope import ScopeConfig
 
 
@@ -87,6 +88,8 @@ async def test_real_renderer_probe_retains_baseline_and_blocks_fixture_action_re
     assert set(artifacts) == {"rendered_dom", "viewport_screenshot", MANIFEST_TYPE, *IMAGE_TYPES}
     manifest = json.loads(artifacts[MANIFEST_TYPE].content)
     assert manifest["network_mode"] == "offline_after_baseline"
+    assert manifest["request_fence_version"] == FENCE_VERSION
+    assert manifest["context_closed"] is True
     assert manifest["state"] == "observed"
     if mode == "native-disclosure-v1":
         assert manifest["outcome"] == "disclosure_opened_and_closed"

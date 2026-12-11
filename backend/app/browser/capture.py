@@ -13,7 +13,8 @@ from typing import Any
 from app.browser.config import BROWSER_POLICY_VERSION, CAPTURE_SCHEMA_VERSION, RENDERER_VERSION
 from app.browser.outcomes import classify_main_navigation
 from app.browser.privacy import redact_text, redact_url, sanitize_headers
-from app.browser.task_probe import MANIFEST_TYPE, MODES as TASK_PROBE_MODES, probe_page
+from app.browser.task_probe import MANIFEST_TYPE, MODES as TASK_PROBE_MODES, ProbeResult, probe_page
+from app.browser.task_probe_fence import FENCE_VERSION, TaskRequestFence
 from app.crawler.scope import ScopeConfig, ScopeEngine
 from app.crawler.security import validate_public_destination
 from app.crawler.url_normalizer import URL_NORMALIZATION_V1_VERSION
@@ -186,6 +187,8 @@ class BrowserRenderer:
         )
         byte_budget_exhausted = False
         task_offline = False
+        probe_fence = TaskRequestFence()
+        probe: ProbeResult | None = None
         probe_events = {"route_blocks": 0, "console_events": 0, "page_errors": 0, "warnings": 0}
         byte_budget_stop_reason: str | None = None
         budget_warning_types: set[str] = set()
@@ -206,9 +209,7 @@ class BrowserRenderer:
 
         async def route_request(route: Any, request: Any) -> None:
             nonlocal main_navigation_count, network_sequence
-            if task_offline:
-                probe_events["route_blocks"] += 1
-                await route.abort("blockedbyclient")
+            if await probe_fence.abort_if_engaged(route):
                 return
             network_sequence += 1
             sequence = network_sequence
@@ -258,6 +259,10 @@ class BrowserRenderer:
                 "blocked_by_policy": bool(reason),
                 "policy_reason": reason,
             }
+            # Destination and header reads above await I/O. Recheck the fence
+            # immediately before recording/continuing a pre-existing request.
+            if await probe_fence.abort_if_engaged(route):
+                return
             if len(result.network) < self.config.render_max_network_entries:
                 result.network.append(row)
                 request_rows[id(request)] = row
@@ -489,19 +494,12 @@ class BrowserRenderer:
                 if task_probe is not None:
                     # Baseline Page evidence is retained before any simulated input.
                     task_offline = True
+                    probe_fence.engage()
                     probe = await probe_page(
                         page, cdp, task_probe,
                         max_screenshot_bytes=self.config.render_max_screenshot_bytes,
                         expected_url=url,
                     )
-                    probe.manifest["route_event_counts"] = dict(probe_events)
-                    result.artifacts.append(CapturedArtifact(
-                        MANIFEST_TYPE, probe.encoded(), "text/plain; charset=utf-8", gzip_content=True
-                    ))
-                    for image in probe.images:
-                        result.artifacts.append(CapturedArtifact(
-                            image.artifact_type, image.content, "image/png", image.width, image.height
-                        ))
                 if result.warnings or result.page_errors:
                     result.state = "completed_with_warnings"
         except asyncio.CancelledError:
@@ -526,22 +524,57 @@ class BrowserRenderer:
                 result.error_type = type(exc).__name__[:64]
                 result.error_message = redact_text(str(exc), 8000)
         finally:
-            try:
-                await context.unroute_all(behavior="ignoreErrors")
-            except Exception as exc:
-                warning("route_teardown_failed", str(exc))
-                if result.state == "completed":
-                    result.state = "completed_with_warnings"
-            if event_tasks:
-                await asyncio.gather(*event_tasks, return_exceptions=True)
-            result.total_network_bytes = byte_budget.total
-            result.duration_ms = elapsed()
-            try:
-                await context.close()
-            except Exception as exc:
-                warning("context_close_failed", str(exc))
-                if result.state == "completed":
-                    result.state = "completed_with_warnings"
+            if task_probe is None:
+                # Keep the existing ordinary capture teardown behavior.
+                try:
+                    await context.unroute_all(behavior="ignoreErrors")
+                except Exception as exc:
+                    warning("route_teardown_failed", str(exc))
+                    if result.state == "completed":
+                        result.state = "completed_with_warnings"
+                if event_tasks:
+                    await asyncio.gather(*event_tasks, return_exceptions=True)
+                result.total_network_bytes = byte_budget.total
+                result.duration_ms = elapsed()
+                try:
+                    await context.close()
+                except Exception as exc:
+                    warning("context_close_failed", str(exc))
+                    if result.state == "completed":
+                        result.state = "completed_with_warnings"
+            else:
+                # Do not remove routes before closing a probe context, including
+                # failure/cancellation paths and failed offline setup.
+                context_closed = False
+                try:
+                    await probe_fence.close_context(context)
+                    context_closed = True
+                except Exception as exc:
+                    warning("context_close_failed", str(exc))
+                    if result.state == "completed":
+                        result.state = "completed_with_warnings"
+                if event_tasks:
+                    await asyncio.gather(*event_tasks, return_exceptions=True)
+                result.total_network_bytes = byte_budget.total
+                result.duration_ms = elapsed()
+                if probe is not None:
+                    probe_events["route_blocks"] = probe_fence.blocked
+                    probe.manifest.update(
+                        route_event_counts=dict(probe_events),
+                        request_fence_version=FENCE_VERSION,
+                        context_closed=context_closed,
+                    )
+                    if not context_closed:
+                        if probe.manifest["state"] == "observed":
+                            probe.manifest["state"] = "partial"
+                        probe.manifest.setdefault("stop_reason", "context_close_unconfirmed")
+                    result.artifacts.append(CapturedArtifact(
+                        MANIFEST_TYPE, probe.encoded(), "text/plain; charset=utf-8", gzip_content=True
+                    ))
+                    for image in probe.images:
+                        result.artifacts.append(CapturedArtifact(
+                            image.artifact_type, image.content, "image/png", image.width, image.height
+                        ))
         return result
 
     async def _capture_artifacts(self, page: Any, result: CaptureResult, warning: Any) -> None:
