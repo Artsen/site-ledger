@@ -59,3 +59,22 @@ experiment in the assistant runtime failed before any request reached the
 fixture (ERR_BLOCKED_BY_ADMINISTRATOR). Do not interpret that as isolation
 success. A real network boundary with redirect and teardown coverage remains
 required before browser support or API capability advertisement.
+
+## Browser release fixture
+
+On a full checkout, after implementing a full browser policy, run:
+
+    cd backend
+    python tests/run_public_assessment_browser_gate.py --policy <actual-candidate-policy>
+
+This direct-renderer gate uses a disposable loopback server. It requires a
+successful page, actual permitted asset execution, first-hop script/data
+redirect requests, a main navigation redirect, and an observed offline
+disclosure probe before accepting zero excluded server requests. The
+fixture also attempts a frame redirect, direct restricted resources and a
+pagehide request; zero observed teardown requests alone does not prove
+the pagehide callback ran. The current static-only versions must fail
+configuration, and the gate cannot certify an implementation from a
+blocked browser. Syntax checked locally; actual integrated browser
+execution remains pending. API/worker version freezing, complete network
+isolation coverage and full regression remain separate gates.
