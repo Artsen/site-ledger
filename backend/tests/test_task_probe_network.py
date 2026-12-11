@@ -3,6 +3,7 @@
 Private-network access is enabled only in this direct renderer test. The
 production task-probe API still requires public HTTPS Pages.
 """
+
 import json
 import threading
 from hashlib import sha256
@@ -23,7 +24,8 @@ class _Fixture(BaseHTTPRequestHandler):
         if self.path == "/page":
             body = b"""<!doctype html><html><body><main>
                 <details><summary>Delivery details</summary><p>Fixture options</p></details>
-                <label>Frame size<select name="variant-size"><option>Medium</option><option>Large</option></select></label>
+                <label>Frame size<select name="variant-size">
+                <option>Medium</option><option>Large</option></select></label>
                 </main><script>
                 const recordAttempt = () => {
                     fetch('/action-get').catch(() => {});
@@ -68,7 +70,8 @@ def fixture_server():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["native-disclosure-v1", "native-variant-v1"])
 async def test_real_renderer_probe_retains_baseline_and_blocks_fixture_action_requests(
-    fixture_server: str, mode: str,
+    fixture_server: str,
+    mode: str,
 ) -> None:
     config = ScopeConfig(
         allowed_host_patterns=["127.0.0.1"],

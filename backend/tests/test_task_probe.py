@@ -1,4 +1,5 @@
 """Real Chromium with synthetic in-memory documents; no external traffic."""
+
 from __future__ import annotations
 
 import asyncio
@@ -23,13 +24,16 @@ def run(html, mode, *, viewport=(1440, 900), max_bytes=2_000_000, break_freeze=F
             try:
                 context = await browser.new_context(
                     viewport=dict(zip(("width", "height"), viewport, strict=True)),
-                    service_workers="block", accept_downloads=False,
+                    service_workers="block",
+                    accept_downloads=False,
                 )
                 page = await context.new_page()
+
                 async def route_fixture(route):
                     request = route.request
                     requests.append((request.method, request.url))
                     await route.abort("blockedbyclient")
+
                 await context.route("**/*", route_fixture)
                 await page.set_content(html)
                 await page.wait_for_load_state("load")
@@ -40,8 +44,13 @@ def run(html, mode, *, viewport=(1440, 900), max_bytes=2_000_000, break_freeze=F
                     async def send(self, *_args):
                         raise RuntimeError("fixture isolation failure")
 
-                result = await probe_page(page, BrokenCDP() if break_freeze else cdp, mode,
-                                          max_screenshot_bytes=max_bytes, expected_url=url)
+                result = await probe_page(
+                    page,
+                    BrokenCDP() if break_freeze else cdp,
+                    mode,
+                    max_screenshot_bytes=max_bytes,
+                    expected_url=url,
+                )
                 await page.wait_for_timeout(100)
                 return result, await page.locator("details[open]").count(), requests
             finally:
@@ -67,7 +76,8 @@ def test_native_disclosure_open_and_recover_with_real_browser(viewport):
     <details><summary>Another disclosure</summary><p>Other content</p></details></main>
     <script>document.querySelector('summary').addEventListener('click', () => {
       fetch('https://fixture.invalid/would-write-get').catch(()=>{});
-      fetch('https://fixture.invalid/would-write-post', {method:'POST',body:'fixture'}).catch(()=>{});
+      fetch('https://fixture.invalid/would-write-post', {method:'POST',body:'fixture'})
+        .catch(()=>{});
     });</script>"""
     result, open_count, requests = run(html, MODES[1], viewport=viewport)
     assert result.manifest["state"] == "observed"
@@ -81,8 +91,11 @@ def test_native_disclosure_open_and_recover_with_real_browser(viewport):
 
 
 def test_keyboard_focus_moves_and_returns_without_activation():
-    html = """<main><button autofocus type='button'>First</button><a href='/would-navigate'>Next</a></main>
-    <script>document.querySelector('button').addEventListener('click',()=>fetch('/would-click'));</script>"""
+    html = """<main><button autofocus type='button'>First</button>
+    <a href='/would-navigate'>Next</a></main>
+    <script>
+    document.querySelector('button').addEventListener('click',()=>fetch('/would-click'));
+    </script>"""
     result, _, requests = run(html, MODES[0])
     assert result.manifest["outcome"] == "focus_moved_and_returned"
     assert result.manifest["state"] == "observed"
@@ -92,8 +105,11 @@ def test_keyboard_focus_moves_and_returns_without_activation():
 
 
 def test_prevented_disclosure_is_partial_not_success():
-    result, open_count, _ = run("""<details><summary>More</summary><p>Hidden</p></details>
-        <script>document.querySelector('summary').onclick=e=>e.preventDefault();</script>""", MODES[1])
+    result, open_count, _ = run(
+        """<details><summary>More</summary><p>Hidden</p></details>
+        <script>document.querySelector('summary').onclick=e=>e.preventDefault();</script>""",
+        MODES[1],
+    )
     assert open_count == 0
     assert result.manifest["state"] == "partial"
     assert result.manifest["outcome"] == "disclosure_did_not_open"
@@ -101,8 +117,11 @@ def test_prevented_disclosure_is_partial_not_success():
 
 
 def test_missing_eligible_disclosure_and_form_control_are_not_activated():
-    result, open_count, requests = run("""<form action='/would-submit'><details><summary>Form</summary></details>
-        <button>Submit</button></form><details open><summary>Already open</summary></details>""", MODES[1])
+    result, open_count, requests = run(
+        """<form action='/would-submit'><details><summary>Form</summary></details>
+        <button>Submit</button></form><details open><summary>Already open</summary></details>""",
+        MODES[1],
+    )
     assert result.manifest["state"] == "not_applicable"
     assert not result.manifest["steps"]
     assert open_count == 1
@@ -110,7 +129,9 @@ def test_missing_eligible_disclosure_and_form_control_are_not_activated():
 
 
 def test_network_isolation_failure_stops_before_action():
-    result, open_count, _ = run("<details><summary>More</summary><p>Hidden</p></details>", MODES[1], break_freeze=True)
+    result, open_count, _ = run(
+        "<details><summary>More</summary><p>Hidden</p></details>", MODES[1], break_freeze=True
+    )
     assert result.manifest["state"] == "unavailable"
     assert result.manifest["stop_reason"] == "network_isolation_failed"
     assert open_count == 0
@@ -118,7 +139,9 @@ def test_network_isolation_failure_stops_before_action():
 
 
 def test_missing_screenshots_remain_partial():
-    result, open_count, _ = run("<details><summary>More</summary><p>Hidden</p></details>", MODES[1], max_bytes=1)
+    result, open_count, _ = run(
+        "<details><summary>More</summary><p>Hidden</p></details>", MODES[1], max_bytes=1
+    )
     assert result.manifest["state"] == "partial"
     assert result.manifest["outcome"] == "disclosure_opened_and_closed"
     assert open_count == 0

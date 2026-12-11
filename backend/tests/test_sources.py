@@ -56,6 +56,8 @@ from app.services.source_refresh import (
 from app.services.url_identity import active_url_normalization_version
 from app.storage.content_store import LocalContentStore
 
+pytestmark = pytest.mark.usefixtures("example_dns")
+
 
 def test_sitemap_parser_handles_urlsets_indexes_and_unsafe_xml() -> None:
     parsed = parse_sitemap_xml(

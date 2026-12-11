@@ -4,13 +4,18 @@ import math
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from app.browser.task_probe import IMAGE_TYPES, MANIFEST_TYPE, MODES as TASK_PROBE_MODES
+from app.browser.task_probe import IMAGE_TYPES, MANIFEST_TYPE
+from app.browser.task_probe import MODES as TASK_PROBE_MODES
 from app.browser.task_probe_fence import FENCE_VERSION
 from app.browser.task_probe_scope import SCOPE_VERSION
 
 RENDER_MODES = ("none", "starting_page", "all_eligible")
 ARTIFACT_TYPES = (
-    "rendered_dom", "viewport_screenshot", "full_page_screenshot", MANIFEST_TYPE, *IMAGE_TYPES
+    "rendered_dom",
+    "viewport_screenshot",
+    "full_page_screenshot",
+    MANIFEST_TYPE,
+    *IMAGE_TYPES,
 )
 BROWSER_ENGINE = "chromium"
 RENDERER_VERSION = "2"

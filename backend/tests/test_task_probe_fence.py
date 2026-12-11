@@ -1,10 +1,16 @@
 """Controlled async ordering tests for the production task request fence."""
+
 import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
 
-from app.browser.task_probe_fence import FENCE_FIELD, FENCE_VERSION, TaskRequestFence, validate_frozen_fence
+from app.browser.task_probe_fence import (
+    FENCE_FIELD,
+    FENCE_VERSION,
+    TaskRequestFence,
+    validate_frozen_fence,
+)
 
 
 @pytest.mark.asyncio

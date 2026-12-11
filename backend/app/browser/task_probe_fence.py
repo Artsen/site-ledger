@@ -4,6 +4,7 @@ This complements offline/CDP controls; it is not a network-isolation proof.
 A route callback which began before the fence must check again after its
 asynchronous metadata/destination work and before continuing the request.
 """
+
 from __future__ import annotations
 
 from typing import Any

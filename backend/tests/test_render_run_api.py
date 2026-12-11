@@ -328,7 +328,10 @@ def test_task_probe_is_explicit_one_page_and_not_carried_into_rerender(db_sessio
         for payload in (
             {"resource_ids": [r.id for r in resources], "task_probe": "native-disclosure-v1"},
             {"resource_ids": [resources[0].id], "task_probe": "arbitrary-script"},
-            {"resource_ids": [resources[0].id], "configuration": {"task_probe": "keyboard-focus-v1"}},
+            {
+                "resource_ids": [resources[0].id],
+                "configuration": {"task_probe": "keyboard-focus-v1"},
+            },
         ):
             assert client.post(path, json=payload).status_code == 422
         result = client.post(
@@ -356,10 +359,15 @@ def test_task_probe_is_explicit_one_page_and_not_carried_into_rerender(db_sessio
         assert rerender.status_code == 202
         assert "task_probe" not in rerender.json()["configuration_json"]
         assert "task_probe_fence_version" not in rerender.json()["configuration_json"]
-        variant = client.post(path, json={"resource_ids": [resources[0].id], "task_probe": "native-variant-v1"})
+        variant = client.post(
+            path, json={"resource_ids": [resources[0].id], "task_probe": "native-variant-v1"}
+        )
         assert variant.status_code == 202
         assert variant.json()["configuration_json"]["task_probe"] == "native-variant-v1"
-        assert variant.json()["configuration_json"]["task_probe_fence_version"] == "close-before-unroute-v1"
+        assert (
+            variant.json()["configuration_json"]["task_probe_fence_version"]
+            == "close-before-unroute-v1"
+        )
 
 
 def test_task_probe_rejects_private_network_and_transaction_page(db_session) -> None:

@@ -35,6 +35,8 @@ from app.services.site_management import create_site
 from app.services.source_refresh import create_source_refresh
 from app.storage.ai_document_store import LocalAiDocumentStore
 
+pytestmark = pytest.mark.usefixtures("example_dns")
+
 
 @pytest.mark.asyncio
 async def test_discovery_finds_root_well_known_and_header_candidates(db_session) -> None:

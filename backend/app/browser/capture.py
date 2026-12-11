@@ -13,7 +13,8 @@ from typing import Any
 from app.browser.config import BROWSER_POLICY_VERSION, CAPTURE_SCHEMA_VERSION, RENDERER_VERSION
 from app.browser.outcomes import classify_main_navigation
 from app.browser.privacy import redact_text, redact_url, sanitize_headers
-from app.browser.task_probe import MANIFEST_TYPE, MODES as TASK_PROBE_MODES, ProbeResult, probe_page
+from app.browser.task_probe import MANIFEST_TYPE, ProbeResult, probe_page
+from app.browser.task_probe import MODES as TASK_PROBE_MODES
 from app.browser.task_probe_fence import FENCE_VERSION, TaskRequestFence
 from app.crawler.scope import ScopeConfig, ScopeEngine
 from app.crawler.security import validate_public_destination
@@ -160,7 +161,9 @@ class BrowserRenderer:
         if task_probe is not None and (
             task_probe not in TASK_PROBE_MODES or after_ready is not None or not capture_artifacts
         ):
-            raise ValueError("Task probes require an allowlisted mode and separate baseline artifacts.")
+            raise ValueError(
+                "Task probes require an allowlisted mode and separate baseline artifacts."
+            )
         started = time.monotonic()
         result = CaptureResult()
         context = await self.browser.new_context(
@@ -496,7 +499,9 @@ class BrowserRenderer:
                     task_offline = True
                     probe_fence.engage()
                     probe = await probe_page(
-                        page, cdp, task_probe,
+                        page,
+                        cdp,
+                        task_probe,
                         max_screenshot_bytes=self.config.render_max_screenshot_bytes,
                         expected_url=url,
                     )
@@ -568,13 +573,24 @@ class BrowserRenderer:
                         if probe.manifest["state"] == "observed":
                             probe.manifest["state"] = "partial"
                         probe.manifest.setdefault("stop_reason", "context_close_unconfirmed")
-                    result.artifacts.append(CapturedArtifact(
-                        MANIFEST_TYPE, probe.encoded(), "text/plain; charset=utf-8", gzip_content=True
-                    ))
+                    result.artifacts.append(
+                        CapturedArtifact(
+                            MANIFEST_TYPE,
+                            probe.encoded(),
+                            "text/plain; charset=utf-8",
+                            gzip_content=True,
+                        )
+                    )
                     for image in probe.images:
-                        result.artifacts.append(CapturedArtifact(
-                            image.artifact_type, image.content, "image/png", image.width, image.height
-                        ))
+                        result.artifacts.append(
+                            CapturedArtifact(
+                                image.artifact_type,
+                                image.content,
+                                "image/png",
+                                image.width,
+                                image.height,
+                            )
+                        )
         return result
 
     async def _capture_artifacts(self, page: Any, result: CaptureResult, warning: Any) -> None:
