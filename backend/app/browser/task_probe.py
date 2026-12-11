@@ -13,7 +13,7 @@ from hashlib import sha256
 from typing import Any, cast
 
 PROTOCOL = "task-probe-v1"
-MODES = ("keyboard-focus-v1", "native-disclosure-v1")
+MODES = ("keyboard-focus-v1", "native-disclosure-v1", "native-variant-v1")
 MANIFEST_TYPE = "task_probe_manifest"
 IMAGE_TYPES = ("task_probe_before", "task_probe_action", "task_probe_recovery")
 MAX_IMAGE_BYTES = 2_000_000
@@ -200,6 +200,111 @@ async def _disclosure(page: Any, document: Any, url: str, result: ProbeResult, l
     )
 
 
+# The probe uses the native selection API, not a click or arbitrary script.
+# Capture only fixed booleans; option values and labels never enter the manifest.
+_VARIANT_TARGET = """el => {
+    if (!el.isConnected || el.localName !== 'select' || el.multiple || el.size > 1 ||
+        el.matches(':disabled') || el.closest('[inert], [hidden], [aria-disabled=true], [aria-hidden=true]') ||
+        el.options.length < 2 || el.options.length > 100) return null;
+    const hints = [el.id, el.name, el.getAttribute('aria-label'), el.title,
+        ...Array.from(el.labels || []).slice(0, 4).map(l => (l.textContent || '').slice(0, 160))]
+        .map(s => (s || '').slice(0, 160)).join(' ').replace(/[-_\\[\\].]+/g, ' ');
+    if (!/\\b(variant|size|sizes|colou?r|colou?rs|finish|material)\\b/i.test(hints) ||
+        /\\b(country|address|payment|quantity|shipping|billing|account|password|age)\\b/i.test(hints)) return null;
+    // Reject personal-data forms; product option controls commonly live in a form.
+    if (el.form && el.form.querySelector('input[type=email],input[type=tel],input[type=password],textarea,input[autocomplete]')) return null;
+    const eligible = o => o && !o.disabled && !o.hidden && !o.closest('optgroup[disabled],optgroup[hidden]') && o.value !== '';
+    const initial = el.selectedIndex;
+    if (!eligible(el.options[initial])) return null;
+    const next = Array.from(el.options).findIndex((o, i) => i !== initial && eligible(o) && o.value !== el.options[initial].value);
+    if (next < 0) return null;
+    return {initial, next};
+}"""
+
+
+async def _variant(page: Any, document: Any, url: str, result: ProbeResult, limit: int) -> None:
+    candidates = page.locator("select")
+    count = await candidates.count()
+    result.manifest.update(candidate_count=count, candidate_limit=MAX_CANDIDATES)
+    for i in range(min(count, MAX_CANDIDATES)):
+        target = candidates.nth(i)
+        if not await target.is_visible():
+            continue
+        handle = await target.element_handle(timeout=STEP_TIMEOUT_MS)
+        if handle is None:
+            continue
+        options = None
+        try:
+            indices = await handle.evaluate(_VARIANT_TARGET)
+            if indices is None:
+                continue
+            initial, other = indices["initial"], indices["next"]
+            # Keep node identities in the browser, never option values in Python.
+            options = await handle.evaluate_handle("el => ({nodes: Array.from(el.options), values: Array.from(el.options, o => o.value)})")
+
+            async def stable(index: int) -> bool:
+                return await _same_document(page, document, url) and bool(await handle.evaluate(
+                    """(el, arg) => el.isConnected && !el.multiple && !el.matches(':disabled') &&
+                        !el.closest('[inert], [hidden], [aria-disabled=true], [aria-hidden=true]') &&
+                        el.options.length === arg.options.nodes.length &&
+                        arg.options.nodes.every((o,i) => el.options[i] === o && o.value === arg.options.values[i]) &&
+                        el.selectedIndex === arg.index && !el.options[arg.initial].disabled &&
+                        !el.options[arg.other].disabled &&
+                        !el.options[arg.initial].closest('optgroup[disabled],optgroup[hidden]') &&
+                        !el.options[arg.other].closest('optgroup[disabled],optgroup[hidden]') &&
+                        !el.options[arg.initial].hidden && !el.options[arg.other].hidden &&
+                        el.options[arg.initial].value !== '' && el.options[arg.other].value !== '' &&
+                        el.options[arg.initial].value !== el.options[arg.other].value""",
+                    {"options": options, "index": index, "initial": initial, "other": other},
+                ))
+
+            result.manifest["candidate_index"] = i
+            await handle.scroll_into_view_if_needed(timeout=STEP_TIMEOUT_MS)
+            await handle.focus()
+            if not await stable(initial) or not await handle.evaluate("el => document.activeElement === el"):
+                result.manifest["stop_reason"] = "target_changed"
+                return
+            await _snapshot(page, result, "before", await _focus(page), limit)
+            if not await stable(initial):
+                result.manifest["stop_reason"] = "target_changed"
+                return
+            await handle.select_option(index=other, timeout=STEP_TIMEOUT_MS)
+            if not await _same_document(page, document, url) or not await handle.evaluate("el => el.isConnected"):
+                result.manifest["stop_reason"] = "target_changed"
+                return
+            changed = bool(await stable(other))
+            # Do not call an ambiguous replacement or changed option list a failed selection.
+            if not changed and not await stable(initial):
+                result.manifest["stop_reason"] = "target_changed"
+                return
+            await _snapshot(page, result, "action", {**await _focus(page), "selection_changed": changed}, limit)
+            if not changed:
+                result.manifest.update(state="partial", outcome="variant_selection_not_observed",
+                                       stop_reason="no_selection_change")
+                return
+            if not await stable(other):
+                result.manifest["stop_reason"] = "recovery_target_changed"
+                return
+            await handle.select_option(index=initial, timeout=STEP_TIMEOUT_MS)
+            if not await _same_document(page, document, url) or not await handle.evaluate("el => el.isConnected"):
+                result.manifest["stop_reason"] = "target_changed"
+                return
+            restored = bool(await stable(initial))
+            if not restored and not await stable(other):
+                result.manifest["stop_reason"] = "recovery_target_changed"
+                return
+            await _snapshot(page, result, "recovery", {**await _focus(page), "selection_restored": restored}, limit)
+            result.manifest.update(state="observed", outcome="variant_selected_and_restored" if restored
+                                   else "variant_recovery_unconfirmed")
+            return
+        finally:
+            if options is not None:
+                await options.dispose()
+            await handle.dispose()
+    result.manifest.update(state="not_applicable" if count <= MAX_CANDIDATES else "partial",
+                           stop_reason="no_eligible_variant_select" if count <= MAX_CANDIDATES else "candidate_limit")
+
+
 async def probe_page(page: Any, cdp: Any, mode: str, *, max_screenshot_bytes: int,
                      expected_url: str) -> ProbeResult:
     """Run one allowlisted probe after baseline capture, using the same context.
@@ -231,7 +336,7 @@ async def probe_page(page: Any, cdp: Any, mode: str, *, max_screenshot_bytes: in
         if not await _same_document(page, document, expected_url):
             result.manifest["stop_reason"] = "initial_document_changed"
             return result
-        action = _keyboard if mode == MODES[0] else _disclosure
+        action = {MODES[0]: _keyboard, MODES[1]: _disclosure, MODES[2]: _variant}[mode]
         await asyncio.wait_for(action(page, document, expected_url, result, limit), timeout=12)
     except TimeoutError:
         result.manifest.update(state="partial", stop_reason="probe_timeout")

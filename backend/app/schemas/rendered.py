@@ -175,7 +175,7 @@ class RenderRunCreate(BaseModel):
     resource_ids: list[int] = Field(min_length=1, max_length=1_000)
     configuration: dict[str, Any] = Field(default_factory=dict)
     trigger: str = "site_workspace"
-    task_probe: Literal["keyboard-focus-v1", "native-disclosure-v1"] | None = None
+    task_probe: Literal["keyboard-focus-v1", "native-disclosure-v1", "native-variant-v1"] | None = None
 
     @model_validator(mode="after")
     def validate_resource_ids(self) -> "RenderRunCreate":
