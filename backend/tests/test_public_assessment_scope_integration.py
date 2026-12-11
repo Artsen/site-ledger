@@ -3,7 +3,7 @@
 import httpx
 import pytest
 
-from app.crawler.public_assessment_scope import VERSION
+from app.crawler.public_assessment_scope import LEGACY_VERSION, VERSION
 from app.crawler.safe_fetch import FetchLimits, RedirectFailureError, SafeHttpFetcher
 from app.crawler.scope import ScopeConfig, ScopeEngine
 from app.schemas.scans import ScopeConfigPayload
@@ -55,3 +55,30 @@ async def test_fetch_checks_original_redirect_before_normalization():
     result = await fetcher.get(ROOT + "product")
     assert result.http_status == 200
     assert seen == [ROOT + "redirect", ROOT + "product"]
+
+@pytest.mark.asyncio
+async def test_frozen_policy_version_preserved_at_fetch_boundary():
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, text="fixture")
+
+    for policy in (LEGACY_VERSION, VERSION):
+        config = ScopeConfig(public_assessment_policy=policy, render_mode="none")
+        assert ScopeConfig.from_dict(config.to_dict()).public_assessment_policy == policy
+        scope = ScopeEngine(config, ROOT)
+        url = ROOT + "wp-login.php"
+        fetcher = SafeHttpFetcher(
+            FetchLimits(5, 10000, 4, "fixture", allow_private_networks=True,
+                        public_assessment_policy=policy),
+            transport=httpx.MockTransport(handler),
+        )
+        if policy == LEGACY_VERSION:
+            assert scope.evaluate(url).in_scope
+            assert (await fetcher.get(url)).http_status == 200
+        else:
+            assert scope.evaluate(url).exclusion_reason == "assessment_account_path"
+            with pytest.raises(RedirectFailureError):
+                await fetcher.get(url)
+    assert seen == [ROOT + "wp-login.php"]

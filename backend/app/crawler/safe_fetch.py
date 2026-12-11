@@ -7,7 +7,7 @@ from urllib.parse import urljoin
 
 import httpx
 
-from app.crawler.public_assessment_scope import VERSION as STATIC_ASSESSMENT_POLICY, exclusion
+from app.crawler.public_assessment_scope import SUPPORTED_VERSIONS, exclusion
 from app.crawler.resource_classification import classify_response
 from app.crawler.secure_transport import PinnedAsyncHTTPTransport
 from app.crawler.security import validate_destination_url, validate_public_destination
@@ -44,7 +44,7 @@ class FetchLimits:
     public_assessment_policy: str | None = None
 
     def __post_init__(self) -> None:
-        if self.public_assessment_policy not in (None, STATIC_ASSESSMENT_POLICY):
+        if self.public_assessment_policy is not None and self.public_assessment_policy not in SUPPORTED_VERSIONS:
             raise ValueError("Unsupported public assessment policy")
 
 
@@ -151,7 +151,7 @@ class SafeHttpFetcher:
 
         for _hop in range(self.limits.max_redirects + 1):
             if self.limits.public_assessment_policy is not None:
-                denied = exclusion(current_url)
+                denied = exclusion(current_url, policy=self.limits.public_assessment_policy)
                 if denied:
                     raise RedirectFailureError(
                         "scope_excluded", denied, current_url, None, None, redirect_chain
@@ -205,7 +205,7 @@ class SafeHttpFetcher:
                         redirect_chain,
                     ) from exc
                 if self.limits.public_assessment_policy is not None:
-                    denied = exclusion(resolved_url)
+                    denied = exclusion(resolved_url, policy=self.limits.public_assessment_policy)
                     if denied:
                         raise RedirectFailureError(
                             "scope_excluded", denied, str(response.url), response.status_code,

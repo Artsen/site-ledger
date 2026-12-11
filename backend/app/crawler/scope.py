@@ -136,7 +136,7 @@ class ScopeEngine:
         self, raw_url: str, base_url: str | None = None, seen: set[str] | None = None
     ) -> ScopeResult:
         if self.config.public_assessment_policy is not None:
-            denied = exclusion(raw_url, base_url)
+            denied = exclusion(raw_url, base_url, policy=self.config.public_assessment_policy)
             if denied:
                 return ScopeResult("excluded_path", False, exclusion_reason=denied)
         try:

@@ -5,7 +5,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import cast
 
-from app.crawler.public_assessment_scope import VERSION as STATIC_ASSESSMENT_POLICY
+from app.crawler.public_assessment_scope import SUPPORTED_VERSIONS
 
 CRAWL_POLICY_VERSION = "crawl-policy-v3-static-robots"
 ROBOTS_POLICY_VERSION = "robots-policy-v1-static"
@@ -71,7 +71,7 @@ def validate_crawl_config(values: Mapping[str, object]) -> None:
 
     policy = values.get("public_assessment_policy")
     if policy is not None:
-        if policy != STATIC_ASSESSMENT_POLICY:
+        if policy not in SUPPORTED_VERSIONS:
             raise ScopeConfigValidationError("Unsupported public assessment policy")
         if values.get("render_mode") != "none":
             raise ScopeConfigValidationError("Public assessment policy is static-only pending browser verification")

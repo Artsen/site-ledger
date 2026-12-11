@@ -33,3 +33,29 @@ server requests including redirects, resources and teardown. Browser route
 handling must not rely on a handler that sees only the first redirect hop.
 Do not authorize another live assessment from this partial change. No live
 website requests, deployment, or hosted CI were used.
+
+## Static v2 candidate — December 11, 2026
+
+Reproduced the six v1 classifier tests from exact Git blobs, then found
+uncovered WordPress account endpoints and PHP-style action parameter aliases.
+The v2 policy adds wp-login/wp-signup/wp-activate, admin-ajax/admin-post, REST
+route and WooCommerce store API keys, bracket-array base keys, and dotted/
+space-normalized query keys. The v1 behavior remains available for frozen v1
+configuration. Scope, static admission, redirects and robots fetches select
+the configured version rather than silently using the latest classifier.
+Both versions remain internal/static-only; the public API still rejects them.
+Ten isolated classifier tests passed (six existing and four new), including
+explicit v1 replay checks and benign asset/search cases. The configuration
+and transport integration regressions are added, not yet executed in a full
+checkout. No public requests.
+
+Playwright's routing documentation explicitly states that the route handler
+sees only the original URL of a redirect chain:
+https://playwright.dev/python/docs/api/class-page#page-route
+See also https://playwright.dev/docs/network#redirects .
+A response listener, a first-hop route check, or fulfilling a redirect
+response is not proof of all-hop enforcement. The local Chromium loopback
+experiment in the assistant runtime failed before any request reached the
+fixture (ERR_BLOCKED_BY_ADMINISTRATOR). Do not interpret that as isolation
+success. A real network boundary with redirect and teardown coverage remains
+required before browser support or API capability advertisement.

@@ -326,7 +326,7 @@ class StaticPageCrawler:
     ) -> tuple[ResourceSnapshot, list[Any], list[Any]]:
         try:
             if config.public_assessment_policy is not None:
-                denied = exclusion(item.requested_url)
+                denied = exclusion(item.requested_url, policy=config.public_assessment_policy)
                 if denied:
                     return self._record_failure(scan, item, "scope_excluded", denied), [], []
             if self._robots is not None:
