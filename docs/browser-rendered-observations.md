@@ -196,3 +196,5 @@ completion or error recovery for a backend-dependent customer task. The next int
 the separate manual Run, exact Page, observation and original image digests to the selected Market
 Atlas assessment before using them in a report. Do not relabel a complete static journey or clear
 a customer-task gap merely because this limited probe ran.
+
+Task probe scope v1 is additionally frozen to the exact selected public HTTPS document's host and path prefix, with no subdomains or redirects. The selected Page must first be inside the saved Site scope. This does not loosen excluded hosts or paths, permit private networks, or replace browser destination checks. Both API capabilities and every compatible worker advertise `task_probe_scope_version=exact-public-document-v1` and the supported modes. Older or mixed worker pools must not be used for automatic Atlas dispatch. Normal Render Runs and their capability rules remain unchanged.

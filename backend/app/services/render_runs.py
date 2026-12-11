@@ -5,7 +5,6 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import unquote, urlsplit
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -19,8 +18,9 @@ from app.browser.outcomes import (
     main_navigation_retry_after,
 )
 from app.browser.task_probe import MODES as TASK_PROBE_MODES
+from app.browser.task_probe_scope import exact_scope, verify_frozen
 from app.config import get_settings
-from app.crawler.scope import ScopeConfig
+from app.crawler.scope import ScopeConfig, ScopeEngine
 from app.models import (
     RenderedArtifact,
     RenderedObservation,
@@ -56,20 +56,7 @@ def _validate_task_probe(mode: Any, configuration: dict[str, Any], urls: list[st
         or configuration.get("allow_private_networks", False) is not False
     ):
         raise ValueError("A task probe requires one public Page and an allowlisted mode.")
-    url = urls[0]
-    parts = urlsplit(url)
-    excluded = {
-        "cart", "basket", "checkout", "account", "login", "log-in", "sign-in", "signin",
-        "register", "order", "orders", "payment", "pay", "logout", "admin", "wp-admin",
-        "add-to-cart", "wishlist",
-    }
-    segments = {
-        p.lower().removesuffix(".html").removesuffix(".php")
-        for p in unquote(parts.path).split("/")
-    }
-    if (parts.scheme not in ("https", "http") or not parts.hostname or
-            any(c in url for c in ("?", "#", "@", "\\")) or segments.intersection(excluded)):
-        raise ValueError("Task probes require a public document URL, not a transaction or account route.")
+    exact_scope(urls[0])
 
 
 def create_render_run(db: Session, site_id: int, payload: RenderRunCreate) -> RenderRun:
@@ -98,6 +85,15 @@ def create_render_run(db: Session, site_id: int, payload: RenderRunCreate) -> Re
     configuration = _effective_configuration(db, site, payload.configuration, len(rows))
     if payload.task_probe is not None:
         _validate_task_probe(payload.task_probe, configuration, [url for _, url in rows])
+        url = rows[0][1]
+        scope = ScopeEngine(
+            ScopeConfig.from_dict(configuration),
+            site.normalized_base_url or site.base_url,
+            str(configuration["url_normalization_version"]),
+        )
+        if not scope.evaluate(url).in_scope:
+            raise ValueError("Task probe Page is outside the saved Site scope.")
+        configuration.update(exact_scope(url))
         configuration["task_probe"] = payload.task_probe
     return _create_frozen_run(
         db,
@@ -253,6 +249,7 @@ async def execute_render_run(
             if run.trigger not in {"site_workspace", "page_workspace"}:
                 raise ValueError("Task probes are limited to explicit manual Render Runs.")
             _validate_task_probe(task_probe, configuration, [url for _, url in target_rows])
+            verify_frozen(target_rows[0][1], configuration)
         _fence(db, fence_domain_mutation)
         run.status = "running"
         run.started_at = run.started_at or datetime.now(UTC)

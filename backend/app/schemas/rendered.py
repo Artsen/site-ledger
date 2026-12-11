@@ -13,6 +13,7 @@ class RenderCapabilitiesRead(BaseModel):
     allowed_request_methods: list[str]
     service_workers: str
     task_probe_modes: list[str] = Field(default_factory=list)
+    task_probe_scope_version: str | None = None
 
 
 class RenderedArtifactRead(BaseModel):

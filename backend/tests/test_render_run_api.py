@@ -336,6 +336,11 @@ def test_task_probe_is_explicit_one_page_and_not_carried_into_rerender(db_sessio
         )
         assert result.status_code == 202
         assert result.json()["configuration_json"]["task_probe"] == "keyboard-focus-v1"
+        frozen = result.json()["configuration_json"]
+        assert frozen["allowed_host_patterns"] == ["example.com"]
+        assert frozen["included_path_prefixes"] == ["/0"]
+        assert frozen["follow_subdomains"] is False
+        assert frozen["max_redirects"] == 0
         ordinary = client.post(path, json={"resource_ids": [resources[1].id]})
         assert ordinary.status_code == 202
         assert "task_probe" not in ordinary.json()["configuration_json"]
