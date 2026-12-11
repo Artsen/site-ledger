@@ -341,9 +341,11 @@ def test_task_probe_is_explicit_one_page_and_not_carried_into_rerender(db_sessio
         assert frozen["included_path_prefixes"] == ["/0"]
         assert frozen["follow_subdomains"] is False
         assert frozen["max_redirects"] == 0
+        assert frozen["task_probe_fence_version"] == "close-before-unroute-v1"
         ordinary = client.post(path, json={"resource_ids": [resources[1].id]})
         assert ordinary.status_code == 202
         assert "task_probe" not in ordinary.json()["configuration_json"]
+        assert "task_probe_fence_version" not in ordinary.json()["configuration_json"]
         with factory() as db:
             run = db.get(RenderRun, result.json()["id"])
             assert run is not None and len(run.targets) == 1
@@ -353,9 +355,11 @@ def test_task_probe_is_explicit_one_page_and_not_carried_into_rerender(db_sessio
         )
         assert rerender.status_code == 202
         assert "task_probe" not in rerender.json()["configuration_json"]
+        assert "task_probe_fence_version" not in rerender.json()["configuration_json"]
         variant = client.post(path, json={"resource_ids": [resources[0].id], "task_probe": "native-variant-v1"})
         assert variant.status_code == 202
         assert variant.json()["configuration_json"]["task_probe"] == "native-variant-v1"
+        assert variant.json()["configuration_json"]["task_probe_fence_version"] == "close-before-unroute-v1"
 
 
 def test_task_probe_rejects_private_network_and_transaction_page(db_session) -> None:

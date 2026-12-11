@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.browser.task_probe_fence import TaskRequestFence
+from app.browser.task_probe_fence import FENCE_FIELD, FENCE_VERSION, TaskRequestFence, validate_frozen_fence
 
 
 @pytest.mark.asyncio
@@ -79,3 +79,16 @@ async def test_cancelled_close_does_not_remove_fence() -> None:
         await fence.close_context(context)
     assert await fence.abort_if_engaged(AsyncMock())
     context.unroute_all.assert_not_awaited()
+
+
+def test_frozen_fence_compatibility() -> None:
+    validate_frozen_fence({})
+    validate_frozen_fence({"task_probe": "keyboard-focus-v1"})
+    validate_frozen_fence({"task_probe": "keyboard-focus-v1", FENCE_FIELD: FENCE_VERSION})
+    for configuration in (
+        {"task_probe": "keyboard-focus-v1", FENCE_FIELD: "unsupported"},
+        {"task_probe": "keyboard-focus-v1", FENCE_FIELD: None},
+        {FENCE_FIELD: FENCE_VERSION},
+    ):
+        with pytest.raises(ValueError, match="incompatible"):
+            validate_frozen_fence(configuration)

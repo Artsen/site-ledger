@@ -9,6 +9,15 @@ from __future__ import annotations
 from typing import Any
 
 FENCE_VERSION = "close-before-unroute-v1"
+FENCE_FIELD = "task_probe_fence_version"
+
+
+def validate_frozen_fence(configuration: dict[str, Any]) -> None:
+    """Historical Runs lack the marker; new Runs freeze the producer contract."""
+    if FENCE_FIELD in configuration and (
+        configuration[FENCE_FIELD] != FENCE_VERSION or configuration.get("task_probe") is None
+    ):
+        raise ValueError("Render Run has an incompatible task probe fence requirement.")
 
 
 class TaskRequestFence:

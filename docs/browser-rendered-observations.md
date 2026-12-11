@@ -206,3 +206,7 @@ An explicitly selected `native-variant-v1` Render Run exercises one visible nati
 ### Request fence lifetime
 
 The task-probe renderer advertises `task_probe_fence_version=close-before-unroute-v1` in API and worker capabilities. It checks the monotonic fence both before asynchronous request metadata collection and immediately before admitting a request. Probe context closure keeps routes installed, including unsuccessful setup and teardown. New manifests report the fence version, whether context closure returned successfully, and route event counts after teardown. An unsuccessful close cannot be presented as a fully observed probe. These local controls and event counts are not proof of network isolation; the real-renderer fixture-server gate still must pass. Ordinary capture teardown remains unchanged.
+
+### Frozen producer contract
+
+New explicit probe Runs freeze `task_probe_fence_version=close-before-unroute-v1` in their server-generated configuration. The worker checks any frozen requirement before capture. Historical configurations without the marker remain readable and executable; an incompatible requirement or a marker on an ordinary Run is rejected. Ordinary rerenders strip both probe configuration fields. A client must not treat a manifest from a newly marked Run as compatible unless its recorded request-fence version satisfies that requirement. This is contract provenance, not a network-isolation test.

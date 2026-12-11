@@ -18,6 +18,7 @@ from app.browser.outcomes import (
     main_navigation_retry_after,
 )
 from app.browser.task_probe import MODES as TASK_PROBE_MODES
+from app.browser.task_probe_fence import FENCE_FIELD, FENCE_VERSION, validate_frozen_fence
 from app.browser.task_probe_scope import exact_scope, verify_frozen
 from app.config import get_settings
 from app.crawler.scope import ScopeConfig, ScopeEngine
@@ -95,6 +96,7 @@ def create_render_run(db: Session, site_id: int, payload: RenderRunCreate) -> Re
             raise ValueError("Task probe Page is outside the saved Site scope.")
         configuration.update(exact_scope(url))
         configuration["task_probe"] = payload.task_probe
+        configuration[FENCE_FIELD] = FENCE_VERSION
     return _create_frozen_run(
         db,
         site_id=site_id,
@@ -131,7 +133,11 @@ def create_rerender_run(
         site_id=site_id,
         trigger="rerender",
         configuration={
-            **{key: value for key, value in source.configuration_json.items() if key != "task_probe"},
+            **{
+                key: value
+                for key, value in source.configuration_json.items()
+                if key not in {"task_probe", FENCE_FIELD}
+            },
             "render_max_pages": len(targets),
             "max_pages": len(targets),
         },
@@ -244,6 +250,7 @@ async def execute_render_run(
             )
         )
         configuration = dict(run.configuration_json)
+        validate_frozen_fence(configuration)
         task_probe = configuration.get("task_probe")
         if task_probe is not None:
             if run.trigger not in {"site_workspace", "page_workspace"}:
