@@ -4,7 +4,9 @@ import asyncio
 import ipaddress
 import socket
 from dataclasses import dataclass
-from urllib.parse import SplitResult, urlsplit
+from urllib.parse import SplitResult, parse_qsl, unquote, urlsplit
+
+from app.config import get_settings
 
 
 class UnsafeDestinationError(ValueError):
@@ -90,4 +92,18 @@ def validate_destination_url(url: str) -> tuple[SplitResult, int]:
         raise UnsafeDestinationError("URL user information is not allowed")
     if not parsed.hostname:
         raise UnsafeDestinationError("URL host is missing")
+    settings = get_settings()
+    # These operator-supplied exclusions apply before a static fetch, redirect
+    # or browser request. A storefront can encode an action in a GET link.
+    if settings.collection_blocked_query_keys and any(
+        key.casefold().replace("_", "-") in settings.collection_blocked_query_keys
+        for key, _ in parse_qsl(parsed.query, keep_blank_values=True)
+    ):
+        raise UnsafeDestinationError("URL query excluded by collection policy")
+    if settings.collection_blocked_path_segments and any(
+        segment.casefold().removesuffix(".php").removesuffix(".html")
+        in settings.collection_blocked_path_segments
+        for segment in unquote(parsed.path).split("/")
+    ):
+        raise UnsafeDestinationError("URL path excluded by collection policy")
     return parsed, port or (443 if parsed.scheme.lower() == "https" else 80)

@@ -179,6 +179,12 @@ Performance collection is optional. Set `SITE_LEDGER_GOOGLE_API_KEY` in both bac
 environments before starting the API and worker when PageSpeed or CrUX evidence is needed. Runtime
 databases and evidence stores are written under `data/` and ignored by Git.
 
+For a passive storefront assessment, set `SCANNER_COLLECTION_BLOCKED_QUERY_KEYS` and
+`SCANNER_COLLECTION_BLOCKED_PATH_SEGMENTS` to JSON arrays on the dedicated API and worker.
+For example, `["add-to-cart","remove-item"]` excludes those query keys and
+`["cart","checkout"]` excludes matching path segments, including at nested store paths.
+These optional restrictions apply to static fetches, redirects and Chromium requests.
+
 ## How It Works
 
 ### Product Workflow
