@@ -13,6 +13,7 @@ from typing import Any
 from app.browser.config import BROWSER_POLICY_VERSION, CAPTURE_SCHEMA_VERSION, RENDERER_VERSION
 from app.browser.outcomes import classify_main_navigation
 from app.browser.privacy import redact_text, redact_url, sanitize_headers
+from app.browser.task_probe import MANIFEST_TYPE, MODES as TASK_PROBE_MODES, probe_page
 from app.crawler.scope import ScopeConfig, ScopeEngine
 from app.crawler.security import validate_public_destination
 from app.crawler.url_normalizer import URL_NORMALIZATION_V1_VERSION
@@ -151,9 +152,14 @@ class BrowserRenderer:
         *,
         after_ready: Callable[[Any], Awaitable[Any]] | None = None,
         capture_artifacts: bool = True,
+        task_probe: str | None = None,
     ) -> CaptureResult:
         from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+        if task_probe is not None and (
+            task_probe not in TASK_PROBE_MODES or after_ready is not None or not capture_artifacts
+        ):
+            raise ValueError("Task probes require an allowlisted mode and separate baseline artifacts.")
         started = time.monotonic()
         result = CaptureResult()
         context = await self.browser.new_context(
@@ -179,6 +185,8 @@ class BrowserRenderer:
             self.config.render_max_total_network_bytes,
         )
         byte_budget_exhausted = False
+        task_offline = False
+        probe_events = {"route_blocks": 0, "console_events": 0, "page_errors": 0, "warnings": 0}
         byte_budget_stop_reason: str | None = None
         budget_warning_types: set[str] = set()
         cdp_request_urls: dict[str, str] = {}
@@ -190,11 +198,18 @@ class BrowserRenderer:
             return int((time.monotonic() - started) * 1000)
 
         def warning(kind: str, message: str) -> None:
+            if task_offline:
+                probe_events["warnings"] += 1
+                return
             if len(result.warnings) < 50:
                 result.warnings.append({"type": kind, "message": redact_text(message, 1000)})
 
         async def route_request(route: Any, request: Any) -> None:
             nonlocal main_navigation_count, network_sequence
+            if task_offline:
+                probe_events["route_blocks"] += 1
+                await route.abort("blockedbyclient")
+                return
             network_sequence += 1
             sequence = network_sequence
             reason: str | None = None
@@ -395,6 +410,9 @@ class BrowserRenderer:
             page.on("popup", lambda popup: asyncio.create_task(self._close_popup(popup, warning)))
 
             def console_seen(message: Any) -> None:
+                if task_offline:
+                    probe_events["console_events"] += 1
+                    return
                 if len(result.console) >= self.config.render_max_console_entries:
                     result.console_truncated = True
                     return
@@ -413,6 +431,9 @@ class BrowserRenderer:
                 )
 
             def error_seen(error: Any) -> None:
+                if task_offline:
+                    probe_events["page_errors"] += 1
+                    return
                 if len(result.page_errors) >= self.config.render_max_page_errors:
                     result.page_errors_truncated = True
                     return
@@ -465,6 +486,22 @@ class BrowserRenderer:
                     result.callback_result = await after_ready(page)
                 if capture_artifacts:
                     await self._capture_artifacts(page, result, warning)
+                if task_probe is not None:
+                    # Baseline Page evidence is retained before any simulated input.
+                    task_offline = True
+                    probe = await probe_page(
+                        page, cdp, task_probe,
+                        max_screenshot_bytes=self.config.render_max_screenshot_bytes,
+                        expected_url=url,
+                    )
+                    probe.manifest["route_event_counts"] = dict(probe_events)
+                    result.artifacts.append(CapturedArtifact(
+                        MANIFEST_TYPE, probe.encoded(), "text/plain; charset=utf-8", gzip_content=True
+                    ))
+                    for image in probe.images:
+                        result.artifacts.append(CapturedArtifact(
+                            image.artifact_type, image.content, "image/png", image.width, image.height
+                        ))
                 if result.warnings or result.page_errors:
                     result.state = "completed_with_warnings"
         except asyncio.CancelledError:

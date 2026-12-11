@@ -4,8 +4,12 @@ import math
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from app.browser.task_probe import IMAGE_TYPES, MANIFEST_TYPE, MODES as TASK_PROBE_MODES
+
 RENDER_MODES = ("none", "starting_page", "all_eligible")
-ARTIFACT_TYPES = ("rendered_dom", "viewport_screenshot", "full_page_screenshot")
+ARTIFACT_TYPES = (
+    "rendered_dom", "viewport_screenshot", "full_page_screenshot", MANIFEST_TYPE, *IMAGE_TYPES
+)
 BROWSER_ENGINE = "chromium"
 RENDERER_VERSION = "2"
 BROWSER_POLICY_VERSION = "2"
@@ -86,6 +90,7 @@ def capabilities() -> dict[str, Any]:
         "supported_modes": list(RENDER_MODES),
         "browser_engine": BROWSER_ENGINE,
         "artifact_types": list(ARTIFACT_TYPES),
+        "task_probe_modes": list(TASK_PROBE_MODES),
         "allowed_request_methods": ["GET", "HEAD", "OPTIONS"],
         "service_workers": "blocked",
     }

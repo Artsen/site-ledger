@@ -152,3 +152,47 @@ Site purge removes Site-owned Runs and legacy Scan-bound browser evidence for th
 removing Pages, Scans, snapshots, Performance, Accessibility, notes, or categories. Scan purge
 removes legacy observations and Site-less ad-hoc Runs owned by the Scan; linked Site-owned Runs
 remain independent. Active affected Runs must finish or be cancelled before deletion.
+
+
+## Experimental task probes (explicit single-Page Render Run)
+
+Market Atlas requires observable customer-task states rather than inferring a working journey from a
+static URL or screenshot. A manual Site/Page Render Run may request one allowlisted probe by
+including a top-level "task_probe" field in its existing create payload, for example:
+
+    {"resource_ids": [123], "task_probe": "native-disclosure-v1"}
+
+The capabilities response advertises keyboard-focus-v1 and native-disclosure-v1. The first performs
+Tab and Shift+Tab without activating a control. The second focuses the first eligible, visible,
+initially closed native details/summary control outside a form and attempts to open and close it with
+Enter. It samples at most twelve candidates. Neither probe submits a form, follows a link, fills
+fields, creates an account, selects a product, or places an order. No arbitrary scripts or selectors
+can be supplied through the API. An explicit single active Page is required, private-network scope
+is refused, and known account and transaction paths and query URLs are excluded. Ordinary Scan
+Runs, manual Runs without the option, and later rerenders do not execute a probe.
+
+Normal Page artifacts are captured before simulated input. For the probe, the existing request
+handler fences subsequent requests; Chromium is set offline, CDP blocks further URL requests and
+stops active loading. Failure to establish these conditions prevents input. This is a bounded
+offline observation, not a security isolation certification. The initial Page load still uses the
+existing browser policy and has its documented limitations. A redirect away from the exact
+requested URL prevents input. A changed document identity invalidates retained probe screenshots.
+Probe route/console/error counts describe events actually observed during this phase, not a complete
+count of all browser or network activity. The normal duration includes the probe; do not compare it
+with ordinary Render durations as a performance metric.
+
+The existing immutable RenderedObservation owns the distinct task_probe_manifest text artifact
+and up to three task_probe_before, task_probe_action and task_probe_recovery PNGs. The manifest
+records protocol, mode, observed state, outcome, stop reason, document identity digest, and each
+step's state and image digest/size/dimensions. Missing images, incomplete recovery, blocked
+collection or unavailable controls remain distinguishable. The ordinary viewport and full-page
+artifacts are not replaced. Existing artifact retrieval and deletion apply; no new database tables
+or collector queues. The 2 MB per probe image ceiling and 12-second action budget remain subordinate
+to the existing Page duration limit. A completed Render Run refers to the baseline Page capture;
+a missing or partial probe manifest does not establish interaction success.
+
+These observations do not establish accessibility conformance, live checkout, online enquiry
+completion or error recovery for a backend-dependent customer task. The next integration must bind
+the separate manual Run, exact Page, observation and original image digests to the selected Market
+Atlas assessment before using them in a report. Do not relabel a complete static journey or clear
+a customer-task gap merely because this limited probe ran.

@@ -1887,12 +1887,16 @@ def get_rendered_artifact_content(artifact_id: int, request: Request, db: DbSess
         "rendered_dom",
         "viewport_screenshot",
         "full_page_screenshot",
+        "task_probe_manifest",
+        "task_probe_before",
+        "task_probe_action",
+        "task_probe_recovery",
     }:
         raise HTTPException(404, "Rendered artifact not found")
     store: LocalArtifactStore = request.app.state.artifact_store
     headers = {"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=300"}
     try:
-        if artifact.artifact_type == "rendered_dom":
+        if artifact.artifact_type in {"rendered_dom", "task_probe_manifest"}:
             return Response(
                 store.read(artifact.blob), media_type="text/plain; charset=utf-8", headers=headers
             )

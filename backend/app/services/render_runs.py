@@ -5,6 +5,7 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -17,6 +18,7 @@ from app.browser.outcomes import (
     is_successful_page_capture,
     main_navigation_retry_after,
 )
+from app.browser.task_probe import MODES as TASK_PROBE_MODES
 from app.config import get_settings
 from app.crawler.scope import ScopeConfig
 from app.models import (
@@ -47,6 +49,29 @@ RENDER_CONFIGURATION_FIELDS = {
 }
 
 
+def _validate_task_probe(mode: Any, configuration: dict[str, Any], urls: list[str]) -> None:
+    if (
+        mode not in TASK_PROBE_MODES
+        or len(urls) != 1
+        or configuration.get("allow_private_networks", False) is not False
+    ):
+        raise ValueError("A task probe requires one public Page and an allowlisted mode.")
+    url = urls[0]
+    parts = urlsplit(url)
+    excluded = {
+        "cart", "basket", "checkout", "account", "login", "log-in", "sign-in", "signin",
+        "register", "order", "orders", "payment", "pay", "logout", "admin", "wp-admin",
+        "add-to-cart", "wishlist",
+    }
+    segments = {
+        p.lower().removesuffix(".html").removesuffix(".php")
+        for p in unquote(parts.path).split("/")
+    }
+    if (parts.scheme not in ("https", "http") or not parts.hostname or
+            any(c in url for c in ("?", "#", "@", "\\")) or segments.intersection(excluded)):
+        raise ValueError("Task probes require a public document URL, not a transaction or account route.")
+
+
 def create_render_run(db: Session, site_id: int, payload: RenderRunCreate) -> RenderRun:
     site = db.get(WebsiteProperty, site_id)
     if site is None:
@@ -71,6 +96,9 @@ def create_render_run(db: Session, site_id: int, payload: RenderRunCreate) -> Re
     if len(rows) != len(resource_ids):
         raise ValueError("One or more selected Pages do not belong to this Site or are suppressed.")
     configuration = _effective_configuration(db, site, payload.configuration, len(rows))
+    if payload.task_probe is not None:
+        _validate_task_probe(payload.task_probe, configuration, [url for _, url in rows])
+        configuration["task_probe"] = payload.task_probe
     return _create_frozen_run(
         db,
         site_id=site_id,
@@ -107,7 +135,7 @@ def create_rerender_run(
         site_id=site_id,
         trigger="rerender",
         configuration={
-            **source.configuration_json,
+            **{key: value for key, value in source.configuration_json.items() if key != "task_probe"},
             "render_max_pages": len(targets),
             "max_pages": len(targets),
         },
@@ -220,6 +248,11 @@ async def execute_render_run(
             )
         )
         configuration = dict(run.configuration_json)
+        task_probe = configuration.get("task_probe")
+        if task_probe is not None:
+            if run.trigger not in {"site_workspace", "page_workspace"}:
+                raise ValueError("Task probes are limited to explicit manual Render Runs.")
+            _validate_task_probe(task_probe, configuration, [url for _, url in target_rows])
         _fence(db, fence_domain_mutation)
         run.status = "running"
         run.started_at = run.started_at or datetime.now(UTC)
@@ -255,7 +288,9 @@ async def execute_render_run(
                 result: CaptureResult | None = host_rate_limit_skip_result()
             else:
                 _increment_attempted(session_factory, run_id, fence_domain_mutation)
-                result = await _bounded_capture(renderer, requested_url, config, should_cancel)
+                result = await _bounded_capture(
+                    renderer, requested_url, config, should_cancel, task_probe=task_probe
+                )
             if result is None:
                 _mark_observation_cancelled(session_factory, observation_id, fence_domain_mutation)
                 return _mark_cancelled(session_factory, run_id, fence_domain_mutation)
@@ -292,8 +327,14 @@ async def _bounded_capture(
     url: str,
     config: ScopeConfig,
     should_cancel: Callable[[], bool],
+    *,
+    task_probe: str | None = None,
 ) -> CaptureResult | None:
-    task = asyncio.create_task(renderer.capture(url))
+    task = asyncio.create_task(
+        renderer.capture(url)
+        if task_probe is None
+        else renderer.capture(url, task_probe=task_probe)
+    )
     deadline = time.monotonic() + config.render_max_page_duration_seconds
     while not task.done():
         if should_cancel():
