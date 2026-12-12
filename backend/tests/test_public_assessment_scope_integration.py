@@ -15,11 +15,14 @@ def test_frozen_scope_and_legacy_config():
     ordinary = ScopeConfig()
     assert "public_assessment_policy" not in ordinary.to_dict()
     assert ScopeEngine(ordinary, ROOT).evaluate(ROOT + "my-account").in_scope
-    config = ScopeConfig(public_assessment_policy=VERSION, render_mode="none",
-                         drop_query_parameters=["add-to-cart"])
+    config = ScopeConfig(
+        public_assessment_policy=VERSION, render_mode="none", drop_query_parameters=["add-to-cart"]
+    )
     assert ScopeConfig.from_dict(config.to_dict()).to_dict() == config.to_dict()
     scope = ScopeEngine(config, ROOT)
-    assert scope.evaluate("product?add-to-cart=42", ROOT).exclusion_reason == "assessment_action_query"
+    assert (
+        scope.evaluate("product?add-to-cart=42", ROOT).exclusion_reason == "assessment_action_query"
+    )
     assert not scope.evaluate("/shop/%6dy-account", ROOT).in_scope
     assert scope.evaluate("/product-category/parts", ROOT).in_scope
     with pytest.raises(ValueError):
@@ -33,6 +36,7 @@ def test_frozen_scope_and_legacy_config():
 @pytest.mark.asyncio
 async def test_fetch_checks_original_redirect_before_normalization():
     seen: list[str] = []
+
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(str(request.url))
         if request.url.path == "/redirect":
@@ -43,8 +47,9 @@ async def test_fetch_checks_original_redirect_before_normalization():
         return True, None, None, url.split("?", 1)[0]
 
     fetcher = SafeHttpFetcher(
-        FetchLimits(5, 10000, 4, "fixture", allow_private_networks=True,
-                    public_assessment_policy=VERSION),
+        FetchLimits(
+            5, 10000, 4, "fixture", allow_private_networks=True, public_assessment_policy=VERSION
+        ),
         transport=httpx.MockTransport(handler),
         redirect_validator=normalize,
     )
@@ -55,6 +60,7 @@ async def test_fetch_checks_original_redirect_before_normalization():
     result = await fetcher.get(ROOT + "product")
     assert result.http_status == 200
     assert seen == [ROOT + "redirect", ROOT + "product"]
+
 
 @pytest.mark.asyncio
 async def test_frozen_policy_version_preserved_at_fetch_boundary():
@@ -70,8 +76,9 @@ async def test_frozen_policy_version_preserved_at_fetch_boundary():
         scope = ScopeEngine(config, ROOT)
         url = ROOT + "wp-login.php"
         fetcher = SafeHttpFetcher(
-            FetchLimits(5, 10000, 4, "fixture", allow_private_networks=True,
-                        public_assessment_policy=policy),
+            FetchLimits(
+                5, 10000, 4, "fixture", allow_private_networks=True, public_assessment_policy=policy
+            ),
             transport=httpx.MockTransport(handler),
         )
         if policy == LEGACY_VERSION:

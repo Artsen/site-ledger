@@ -44,7 +44,10 @@ class FetchLimits:
     public_assessment_policy: str | None = None
 
     def __post_init__(self) -> None:
-        if self.public_assessment_policy is not None and self.public_assessment_policy not in SUPPORTED_VERSIONS:
+        if (
+            self.public_assessment_policy is not None
+            and self.public_assessment_policy not in SUPPORTED_VERSIONS
+        ):
             raise ValueError("Unsupported public assessment policy")
 
 
@@ -159,8 +162,10 @@ class SafeHttpFetcher:
             await self._validate_destination(current_url)
             # Supplied clients are connection-pool adapters, not a way to add
             # query parameters, authentication or another Host to a scoped URL.
-            if client.params or client.auth is not None or any(
-                name in client.headers for name in FORBIDDEN_CALLER_HEADERS | {"host"}
+            if (
+                client.params
+                or client.auth is not None
+                or any(name in client.headers for name in FORBIDDEN_CALLER_HEADERS | {"host"})
             ):
                 raise ValueError("Supplied crawler client must use anonymous, unmodified URLs")
             client.cookies.clear()
@@ -218,8 +223,12 @@ class SafeHttpFetcher:
                     denied = exclusion(resolved_url, policy=self.limits.public_assessment_policy)
                     if denied:
                         raise RedirectFailureError(
-                            "scope_excluded", denied, str(response.url), response.status_code,
-                            _sanitized_response_headers(response.headers), redirect_chain,
+                            "scope_excluded",
+                            denied,
+                            str(response.url),
+                            response.status_code,
+                            _sanitized_response_headers(response.headers),
+                            redirect_chain,
                         )
                 if self.redirect_validator is not None:
                     ok, error_type, message, normalized_url = await self.redirect_validator(

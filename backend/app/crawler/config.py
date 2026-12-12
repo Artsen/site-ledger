@@ -74,7 +74,9 @@ def validate_crawl_config(values: Mapping[str, object]) -> None:
         if policy not in SUPPORTED_VERSIONS:
             raise ScopeConfigValidationError("Unsupported public assessment policy")
         if values.get("render_mode") != "none":
-            raise ScopeConfigValidationError("Public assessment policy is static-only pending browser verification")
+            raise ScopeConfigValidationError(
+                "Public assessment policy is static-only pending browser verification"
+            )
 
     for name, limit in CRAWL_LIMITS.items():
         value = values.get(name)
