@@ -1,11 +1,10 @@
 # Frozen public-assessment collection (issue #84)
 
-## Browser v1
+## Current browser contract
 
-A new Scan or manual Render Run can request `public-assessment-browser-v1`.
+A new Scan or manual Render Run can request `public-assessment-browser-v2`.
 The API freezes its contract into the Scan scope, Render Run configuration and queued job.
-Static collection uses the decoded static-v2 segment and action-key rules at queue and
-request admission. Before following a redirect, both collectors check its Location.
+Static and browser collection apply the current billing-document and payment-query exclusions alongside the decoded segment and action-key rules at admission. Before following a redirect, both collectors check its Location.
 A Scan's render summary returns the policy of its authoritative owned Run.
 
 Chromium stays offline with service workers blocked and a non-routable proxy.
@@ -17,7 +16,8 @@ reference that admitted redirect and pass admission again. Anonymous request hea
 are allowlisted. The broker seals and drains before simulated input and before context
 closure on success, failure or cancellation.
 
-Deploy Alembic revision `202612110034` on SQLite and restart the API and workers.
+Back up SQLite, drain frozen jobs, stop the API and workers, and apply Alembic
+revision `202612120035`. Restart the API and compatible workers together.
 The collection endpoint reports whether the database claim guard exists. The
 rendering API and every online worker must advertise the same browser contract.
 The worker checks Chromium's offline context and DevTools support at registration.
@@ -27,7 +27,7 @@ Its original Run remains readable. Select a new manual Run to freeze current Sit
 policy. Drain outstanding frozen jobs before downgrading. Ordinary collection and historical
 static-v1/v2 records keep their existing semantics.
 
-From `backend/`, run `python tests/run_public_assessment_browser_gate.py --policy public-assessment-browser-v1`.
+From `backend/`, run `python tests/run_public_assessment_browser_gate.py --policy public-assessment-browser-v2`.
 The disposable server must see the permitted redirect chain, assets, iframe and data.
 The browser must consume those responses. The gate records explicit attempts and
 checks the server log independently for denied endpoints. It exercises offline
