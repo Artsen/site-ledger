@@ -25,6 +25,9 @@ window.fixtureDone = Promise.allSettled([
     fetch('/permitted-data').then(r=>r.text()).then(t=>window.dataOK=t==='allowed data'),
     fetch('/%63art/display'), fetch('/%6dy-account/profile'),
     fetch('/wp-login.php'), fetch('/product?rest_route=/fixture'),
+    fetch('/pay-a-bill/'), fetch('/public/PAY_A_BILL.HTML'),
+    fetch('/public?pay-for-order=true'), fetch('/redirect-billing'),
+    fetch('/hvac-financing/'),
     fetch('/method-marker', {method:'POST', body:'synthetic'})
 ]);
 document.querySelector('summary').addEventListener('click', () => {
@@ -50,6 +53,7 @@ REDIRECTS = {
     "/redirect-data": "/data-hop",
     "/data-hop": "/product?add-to-cart%5B%5D=42",
     "/redirect-main": "/store/checkout/",
+    "/redirect-billing": "/billing-portal/",
 }
 
 
@@ -164,13 +168,18 @@ async def run(policy):
                     "/method-marker",
                     "/checkout",
                     "/wp-login.php",
+                    "/pay-a-bill/",
+                    "/public/PAY_A_BILL.HTML",
+                    "/redirect-billing",
                 ]
             )
-            assert any(
-                row.get("policy_reason") == "assessment_action_query"
-                and row["redacted_url"].split("?")[0] == base + "/product"
+            denied_query_paths = {
+                row["redacted_url"].partition("?")[0]
                 for row in ordinary.network
-            )
+                if row["blocked_by_policy"]
+                and row.get("policy_reason") == "assessment_action_query"
+            }
+            assert {base + "/product", base + "/public"} <= denied_query_paths
             assert any(
                 row.get("policy_reason") == "unsafe_method"
                 and row["method"] == "POST"
@@ -196,6 +205,8 @@ async def run(policy):
                 "/data/result",
                 "/permitted-frame",
                 "/frames/allowed",
+                "/hvac-financing/",
+                "/redirect-billing",
             } <= paths, "Positive control failed: permitted first hops must reach fixture"
             redirected = await renderer.capture(base + "/redirect-main")
             assert ("GET", "/redirect-main") in seen, "Main navigation redirect was not exercised"
@@ -303,6 +314,10 @@ async def run(policy):
             "/%6dy-account/profile",
             "/product?rest_route=/fixture",
             "/product?add-to-cart%5B%5D=42",
+            "/pay-a-bill/",
+            "/public/PAY_A_BILL.HTML",
+            "/public?pay-for-order=true",
+            "/billing-portal/",
         }
         denied = [
             (method, path)
@@ -323,7 +338,8 @@ async def run(policy):
                 dict(
                     policy=policy,
                     permitted_requests=len(seen),
-                    denied_requests=0,
+                    denied_requests=len(denied),
+                    payment_query_attempt_blocked=base + "/public" in denied_query_paths,
                     probe_outcome=manifest["outcome"],
                     permitted_final_document=ordinary.final_url == base + "/page",
                     permitted_redirected_asset_frame_data=True,

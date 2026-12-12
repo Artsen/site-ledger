@@ -10,13 +10,17 @@ from urllib.parse import unquote, unquote_plus, urljoin, urlsplit
 
 LEGACY_VERSION = "public-assessment-static-v1"
 VERSION = "public-assessment-static-v2"
-BROWSER_VERSION = "public-assessment-browser-v1"
-SUPPORTED_VERSIONS = (LEGACY_VERSION, VERSION, BROWSER_VERSION)
+LEGACY_BROWSER_VERSION = "public-assessment-browser-v1"
+BROWSER_VERSION = "public-assessment-browser-v2"
+BROWSER_VERSIONS = (LEGACY_BROWSER_VERSION, BROWSER_VERSION)
+SUPPORTED_VERSIONS = (LEGACY_VERSION, VERSION, *BROWSER_VERSIONS)
 
 
-def browser_contract() -> dict[str, object]:
+def browser_contract(policy: str = BROWSER_VERSION) -> dict[str, object]:
+    if policy not in BROWSER_VERSIONS:
+        raise ValueError("Unsupported browser assessment policy")
     return dict(
-        version=BROWSER_VERSION,
+        version=policy,
         transport="pinned-single-hop-v1",
         browser_network="offline",
         methods=["GET"],
@@ -28,8 +32,9 @@ CONTRACT_FIELD = "public_assessment_contract"
 
 
 def validate_browser_contract(config: Mapping[str, object]) -> None:
+    policy = config.get("public_assessment_policy")
     expected = (
-        browser_contract() if config.get("public_assessment_policy") == BROWSER_VERSION else None
+        browser_contract(policy) if isinstance(policy, str) and policy in BROWSER_VERSIONS else None
     )
     if config.get(CONTRACT_FIELD) != expected:
         raise ValueError("Frozen browser contract differs from the policy")
@@ -91,6 +96,55 @@ _ACTION_KEYS = frozenset(
 _ACCOUNT_V2 = _ACCOUNT | {"wp-login", "wp-signup", "wp-activate"}
 _ACTION_V2 = _ACTION | {"admin-ajax", "admin-post"}
 _ACTION_KEYS_V2 = _ACTION_KEYS | {"rest-route", "wc-store-api"}
+# Exact decoded compound aliases. Do not match arbitrary substrings or
+# filenames such as payment.js, nor informational financing/terms pages.
+BILLING_PATHS = frozenset(
+    [
+        "billing",
+        "bills",
+        "bill-pay",
+        "bill-payment",
+        "bill-payments",
+        "pay-a-bill",
+        "pay-bill",
+        "pay-my-bill",
+        "pay-your-bill",
+        "pay-online",
+        "online-payment",
+        "online-payments",
+        "payments",
+        "payment-portal",
+        "billing-portal",
+        "invoice-payment",
+        "invoice-payments",
+        "pay-invoice",
+        "make-a-payment",
+        "make-payment",
+        "make-online-payment",
+        "order-pay",
+        "order-received",
+        "payabill",
+        "paybill",
+        "billpay",
+        "payonline",
+        "onlinepayment",
+        "paymentportal",
+    ]
+)
+BILLING_QUERY_KEYS = frozenset(
+    [
+        "pay",
+        "pay-bill",
+        "order-pay",
+        "pay-for-order",
+        "invoice-id",
+        "payment-id",
+        "payment-intent",
+        "payment-intent-client-secret",
+        "payment-token",
+        "client-secret",
+    ]
+)
 _BAD_PERCENT = re.compile(r"%(?![a-fA-F0-9]{2})")
 
 
@@ -127,7 +181,7 @@ def exclusion(raw_url: str, base_url: str | None = None, *, policy: str = VERSIO
     ):
         return "assessment_ambiguous_url"
     try:
-        if policy == BROWSER_VERSION and base_url:
+        if policy in BROWSER_VERSIONS and base_url:
             # urljoin removes literal dot segments. Reject them before resolving
             # a relative link or Location against the previous admitted hop.
             raw_path = unquote(urlsplit(raw_url).path, errors="strict")
@@ -154,6 +208,10 @@ def exclusion(raw_url: str, base_url: str | None = None, *, policy: str = VERSIO
             return "assessment_account_path"
         if set(segments) & _COMMERCE:
             return "assessment_commerce_path"
+        if policy == BROWSER_VERSION and any(
+            re.sub(r"[-\s]+", "-", segment.strip()) in BILLING_PATHS for segment in segments
+        ):
+            return "assessment_commerce_path"
         if set(segments) & (_ACTION if policy == LEGACY_VERSION else _ACTION_V2):
             return "assessment_action_path"
         for part in re.split(r"[&;]", parts.query):
@@ -163,8 +221,9 @@ def exclusion(raw_url: str, base_url: str | None = None, *, policy: str = VERSIO
             decoded = unquote_plus(key, errors="strict")
             if _ambiguous(decoded) or any(c in "&;=#?" for c in decoded):
                 return "assessment_ambiguous_url"
-            if _query_key(decoded, policy) in (
-                _ACTION_KEYS if policy == LEGACY_VERSION else _ACTION_KEYS_V2
+            key = _query_key(decoded, policy)
+            if key in (_ACTION_KEYS if policy == LEGACY_VERSION else _ACTION_KEYS_V2) or (
+                policy == BROWSER_VERSION and key in BILLING_QUERY_KEYS
             ):
                 return "assessment_action_query"
     except (ValueError, UnicodeError):

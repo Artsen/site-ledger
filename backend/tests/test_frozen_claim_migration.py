@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from alembic import command
 from app.config import get_settings
-from app.crawler.public_assessment_scope import BROWSER_VERSION, browser_contract
+from app.crawler.public_assessment_scope import LEGACY_BROWSER_VERSION, browser_contract
 from app.models import BackgroundJob, Scan
 from app.models.assessment_claim import CLAIM_GUARD
 
@@ -40,8 +40,8 @@ def test_frozen_guard_migration_preserves_history_and_requires_drain(tmp_path, m
         command.upgrade(cfg, "202612110034")
         with Session(engine) as db:
             scope = {
-                "public_assessment_policy": BROWSER_VERSION,
-                "public_assessment_contract": browser_contract(),
+                "public_assessment_policy": LEGACY_BROWSER_VERSION,
+                "public_assessment_contract": browser_contract(LEGACY_BROWSER_VERSION),
             }
             frozen_scan = Scan(
                 starting_url="https://fixture.invalid/", status="queued", scope_config=scope
@@ -55,8 +55,8 @@ def test_frozen_guard_migration_preserves_history_and_requires_drain(tmp_path, m
                     dedupe_key="fixture:frozen",
                     status="queued",
                     payload_json={
-                        "public_assessment_policy": BROWSER_VERSION,
-                        "public_assessment_contract": browser_contract(),
+                        "public_assessment_policy": LEGACY_BROWSER_VERSION,
+                        "public_assessment_contract": browser_contract(LEGACY_BROWSER_VERSION),
                     },
                 )
             )
@@ -77,7 +77,9 @@ def test_frozen_guard_migration_preserves_history_and_requires_drain(tmp_path, m
             assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
             assert db.execute("PRAGMA foreign_key_check").fetchall() == []
             (payload,) = db.execute("SELECT payload_json FROM background_jobs").fetchone()
-            assert json.loads(payload)["public_assessment_contract"] == browser_contract()
+            assert json.loads(payload)["public_assessment_contract"] == browser_contract(
+                LEGACY_BROWSER_VERSION
+            )
     finally:
         engine.dispose()
         get_settings.cache_clear()

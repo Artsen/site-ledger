@@ -10,7 +10,7 @@ from test_scan_render_authority import _scan_snapshot
 from app.api.routes import router as scan_router
 from app.crawler.public_assessment_scope import BROWSER_VERSION, browser_contract
 from app.models import BackgroundJob, RenderRun, RenderRunTarget, Scan
-from app.models.assessment_claim import CLAIM_GUARD
+from app.models.assessment_claim import CLAIM_GUARD_V2
 from app.services import background_jobs as jobs
 from app.services.render_runs import create_scan_render_run
 
@@ -82,7 +82,7 @@ def test_frozen_scan_requires_guard_and_complete_pool(db_session):
         with pytest.raises(ValueError, match="differ"):
             jobs.validate_assessment_job(frozen_claim.job, {})
 
-        db.execute(text(f"DROP TRIGGER {CLAIM_GUARD}"))
+        db.execute(text(f"DROP TRIGGER {CLAIM_GUARD_V2}"))
         db.commit()
         assert (
             client.get("/api/collection/capabilities").json()[

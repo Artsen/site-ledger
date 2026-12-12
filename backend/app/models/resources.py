@@ -19,7 +19,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
 from app.database import UTCDateTime as DateTime
-from app.models.assessment_claim import CREATE_CLAIM_GUARD
+from app.models.assessment_claim import CREATE_CLAIM_GUARD_V2
 
 if TYPE_CHECKING:
     from app.models.accessibility import AccessibilityRun
@@ -1133,7 +1133,7 @@ class BackgroundJob(Base):
 @event.listens_for(BackgroundJob.__table__, "after_create")
 def _install_claim_guard(table: Table, connection: Connection, **kwargs: Any) -> None:
     if connection.dialect.name == "sqlite":
-        connection.exec_driver_sql(CREATE_CLAIM_GUARD)
+        connection.exec_driver_sql(CREATE_CLAIM_GUARD_V2)
 
 
 class JobEvent(Base):

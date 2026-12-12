@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
@@ -16,6 +16,7 @@ from app.config import get_settings
 from app.crawler.public_assessment_scope import (
     BROWSER_VERSION,
     CONTRACT_FIELD,
+    LEGACY_BROWSER_VERSION,
     browser_contract,
     validate_browser_contract,
 )
@@ -28,7 +29,7 @@ from app.models import (
     WebsiteProperty,
     WorkerInstance,
 )
-from app.models.assessment_claim import CLAIM_GUARD
+from app.models.assessment_claim import CLAIM_GUARD_V2
 from app.schemas.jobs import WorkerHealth
 from app.services.job_types import (
     ACTIVE_JOB_STATUSES,
@@ -100,13 +101,15 @@ def has_assessment_claim_guard(db: Session) -> bool:
     return db.get_bind().dialect.name == "sqlite" and bool(
         db.scalar(
             text("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name=:name"),
-            {"name": CLAIM_GUARD},
+            {"name": CLAIM_GUARD_V2},
         )
     )
 
 
 def _validate_assessment_configuration(configuration: dict[str, Any]) -> None:
     validate_browser_contract(configuration)
+    if configuration.get("public_assessment_policy") == LEGACY_BROWSER_VERSION:
+        raise ValueError("Retired assessment policy is read-only; use the new frozen policy")
     if (
         configuration.get("public_assessment_policy") == BROWSER_VERSION
         and configuration.get("allow_private_networks", False) is not False
@@ -120,9 +123,9 @@ def _assessment_job(
     _validate_assessment_configuration(configuration)
     if configuration.get("public_assessment_policy") != BROWSER_VERSION:
         site = db.get(WebsiteProperty, site_id) if site_id is not None else None
-        if (
-            site is not None
-            and (site.scope_config or {}).get("public_assessment_policy") == BROWSER_VERSION
+        if site is not None and (site.scope_config or {}).get("public_assessment_policy") in (
+            LEGACY_BROWSER_VERSION,
+            BROWSER_VERSION,
         ):
             raise ValueError("Cannot queue a new Scan or Render Run below the frozen Site policy")
         return payload
@@ -500,10 +503,11 @@ def claim_next_job(
     now = now or datetime.now(UTC)
     eligible = select(BackgroundJob)
     worker = db.scalar(select(WorkerInstance).where(WorkerInstance.worker_id == worker_id))
+    policy = BackgroundJob.payload_json["public_assessment_policy"].as_string()
     if worker is None or not _compatible_browser(worker.metadata_json):
-        eligible = eligible.where(
-            BackgroundJob.payload_json["public_assessment_policy"].as_string().is_(None)
-        )
+        eligible = eligible.where(policy.is_(None))
+    else:
+        eligible = eligible.where(or_(policy.is_(None), policy == BROWSER_VERSION))
     candidate = db.scalar(
         eligible.where(BackgroundJob.status == JOB_STATUS_QUEUED, BackgroundJob.available_at <= now)
         .order_by(

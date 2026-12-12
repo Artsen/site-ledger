@@ -24,6 +24,7 @@ from app.config import get_settings
 from app.crawler.public_assessment_scope import (
     BROWSER_VERSION,
     CONTRACT_FIELD,
+    LEGACY_BROWSER_VERSION,
     browser_contract,
     validate_browser_contract,
 )
@@ -227,6 +228,13 @@ def _effective_configuration(
     if unknown:
         raise ValueError(f"Unsupported render configuration: {', '.join(sorted(unknown))}.")
     values = ScopeConfig.from_dict(site.scope_config).to_dict()
+    if (
+        values.get("public_assessment_policy") == LEGACY_BROWSER_VERSION
+        and overrides.get("public_assessment_policy") == BROWSER_VERSION
+    ):
+        # Explicit new authorization; never rewrite the old site or Run receipt.
+        values["public_assessment_policy"] = BROWSER_VERSION
+        values[CONTRACT_FIELD] = browser_contract()
     if values.get("public_assessment_policy") not in (None, BROWSER_VERSION):
         raise ValueError("Static assessment scope does not authorize a render Run")
     if (

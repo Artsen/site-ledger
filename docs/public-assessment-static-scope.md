@@ -1,11 +1,10 @@
 # Frozen public-assessment collection (issue #84)
 
-## Browser v1
+## Current browser contract
 
-A new Scan or manual Render Run can request `public-assessment-browser-v1`.
+A new Scan or manual Render Run can request `public-assessment-browser-v2`.
 The API freezes its contract into the Scan scope, Render Run configuration and queued job.
-Static collection uses the decoded static-v2 segment and action-key rules at queue and
-request admission. Before following a redirect, both collectors check its Location.
+Static and browser collection apply the current billing-document and payment-query exclusions alongside the decoded segment and action-key rules at admission. Before following a redirect, both collectors check its Location.
 A Scan's render summary returns the policy of its authoritative owned Run.
 
 Chromium stays offline with service workers blocked and a non-routable proxy.
@@ -17,7 +16,8 @@ reference that admitted redirect and pass admission again. Anonymous request hea
 are allowlisted. The broker seals and drains before simulated input and before context
 closure on success, failure or cancellation.
 
-Deploy Alembic revision `202612110034` on SQLite and restart the API and workers.
+Back up SQLite, drain frozen jobs, stop the API and workers, and apply Alembic
+revision `202612120035`. Restart the API and compatible workers together.
 The collection endpoint reports whether the database claim guard exists. The
 rendering API and every online worker must advertise the same browser contract.
 The worker checks Chromium's offline context and DevTools support at registration.
@@ -27,7 +27,7 @@ Its original Run remains readable. Select a new manual Run to freeze current Sit
 policy. Drain outstanding frozen jobs before downgrading. Ordinary collection and historical
 static-v1/v2 records keep their existing semantics.
 
-From `backend/`, run `python tests/run_public_assessment_browser_gate.py --policy public-assessment-browser-v1`.
+From `backend/`, run `python tests/run_public_assessment_browser_gate.py --policy public-assessment-browser-v2`.
 The disposable server must see the permitted redirect chain, assets, iframe and data.
 The browser must consume those responses. The gate records explicit attempts and
 checks the server log independently for denied endpoints. It exercises offline
@@ -182,3 +182,23 @@ credentials or public traffic were used. Injected clients/transports and
 their hooks remain trusted application code, not a sandbox for arbitrary
 Python; this is not a general proof of credential-free browser traffic.
 The browser/API release hold remains.
+
+
+## Browser-v2 candidate after the held-out service-site pilot
+
+Compound billing and payment document aliases (including pay-a-bill) and
+related payment query keys are now excluded by public-assessment-browser-v2.
+The old v1 classifier and receipt contract remain interpretable without
+retroactively changing historical evidence. New API/worker dispatch and
+browser execution require v2. Migration 202612120035 replaces the SQLite
+claim boundary after all frozen jobs have drained; older workers and v1
+jobs cannot claim under the new guard. Back up and stop all API/worker
+processes before migrating; do not use a downgrade to resume collection.
+
+Executed 32 focused classifier/contract cases and one SQLite trigger case
+with seven actual claim attempts and historical preservation. Added positive
+and denied billing paths to the real browser gate. Full API/worker, migration
+upgrade/downgrade, socket/browser and cross-repository acceptance are still
+required. Keep the next live pilot on hold until coordinated validation
+and rollout. No public requests were made in this pass. The bounded alias
+policy cannot guarantee that an arbitrary site-specific GET has no effect.
