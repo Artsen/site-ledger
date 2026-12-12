@@ -1,5 +1,5 @@
 import hashlib
-from typing import Annotated, Literal, TypeVar
+from typing import Annotated, Any, Literal, TypeVar
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
@@ -8,7 +8,9 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.browser.config import capabilities as render_capabilities_data
 from app.crawler.config import CRAWL_POLICY_VERSION, ROBOTS_POLICY_VERSION, ROBOTS_TXT_ENFORCED
-from app.crawler.public_assessment_scope import browser_contract
+from app.crawler.public_assessment_scope import BROWSER_VERSION, browser_contract, exclusion
+from app.crawler.wordpress_objects import MAX_BYTES as OBJECT_MAX_BYTES
+from app.crawler.wordpress_objects import bind_snapshot
 from app.database import get_db
 from app.models import (
     BackgroundJob,
@@ -22,6 +24,7 @@ from app.models import (
     ResourceOccurrence,
     ResourceSnapshot,
     Scan,
+    SitePage,
     SourceRefresh,
     StaticFetchAttempt,
     WebsiteProperty,
@@ -2006,6 +2009,76 @@ def get_snapshot_html(snapshot_id: int, request: Request, db: DbSession) -> Resp
         content=content.decode(snapshot.encoding or "utf-8", errors="replace"),
         media_type="text/plain; charset=utf-8",
     )
+
+
+@router.get("/snapshots/{snapshot_id}/wordpress-objects")
+def get_snapshot_wordpress_objects(
+    snapshot_id: int, request: Request, db: DbSession
+) -> dict[str, Any]:
+    """Read-only projection of a completed, eligible retained HTML observation."""
+    snapshot = db.get(ResourceSnapshot, snapshot_id)
+    if snapshot is None:
+        raise HTTPException(404, "Snapshot not found")
+    scan = snapshot.scan
+    site = scan.website_property
+    if (
+        site is None
+        or not site.is_active
+        or scan.status != "completed"
+        or snapshot.fetch_state != "fetched"
+        or snapshot.representation_kind != "html_page"
+        or snapshot.http_status is None
+        or not 200 <= snapshot.http_status < 300
+        or snapshot.http_status in (204, 205, 206)
+        or snapshot.final_url is None
+        or snapshot.fetched_at is None
+        or snapshot.raw_html_sha256 is None
+        or snapshot.encoding is None
+    ):
+        raise HTTPException(409, "No eligible retained HTML observation")
+    page = db.scalar(
+        select(SitePage).where(
+            SitePage.website_property_id == site.id,
+            SitePage.resource_id == snapshot.resource_id,
+            SitePage.workspace_state == "active",
+        )
+    )
+    if page is None or any(
+        exclusion(url, policy=BROWSER_VERSION)
+        for url in (snapshot.requested_url, snapshot.final_url)
+    ):
+        raise HTTPException(409, "Snapshot outside current public object projection scope")
+    blob = snapshot.blob
+    if blob is None:
+        raise HTTPException(404, "Snapshot has no HTML blob")
+    if (
+        blob.raw_byte_size > OBJECT_MAX_BYTES
+        or blob.raw_byte_size <= 0
+        or blob.sha256 != snapshot.raw_html_sha256
+    ):
+        raise HTTPException(409, "HTML blob exceeds projection budget or differs from snapshot")
+    store: LocalContentStore = request.app.state.content_store
+    try:
+        raw = store.get(blob)
+        if len(raw) != blob.raw_byte_size:
+            raise ValueError("Retained HTML byte count differs")
+        return bind_snapshot(
+            raw,
+            expected_sha256=snapshot.raw_html_sha256,
+            encoding=snapshot.encoding,
+            snapshot_id=snapshot.id,
+            scan_id=scan.id,
+            resource_id=snapshot.resource_id,
+            site_id=site.id,
+            site_root=site.normalized_base_url,
+            requested_url=snapshot.requested_url,
+            final_url=snapshot.final_url,
+            captured_at=snapshot.fetched_at.isoformat(),
+        )
+    except BlobNotFoundError as exc:
+        raise HTTPException(404, "HTML blob is missing") from exc
+    except (ValueError, OSError) as exc:
+        raise HTTPException(409, "Retained HTML is not eligible for object projection") from exc
 
 
 @router.get("/resources/{resource_id}/occurrences", response_model=list[LinkRead])
