@@ -1,10 +1,11 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class RenderCapabilitiesRead(BaseModel):
+    public_assessment: dict[str, Any] | None = None
     defaults: dict[str, Any]
     limits: dict[str, dict[str, float]]
     supported_modes: list[str]
@@ -12,6 +13,9 @@ class RenderCapabilitiesRead(BaseModel):
     artifact_types: list[str]
     allowed_request_methods: list[str]
     service_workers: str
+    task_probe_modes: list[str] = Field(default_factory=list)
+    task_probe_scope_version: str | None = None
+    task_probe_fence_version: str | None = None
 
 
 class RenderedArtifactRead(BaseModel):
@@ -173,6 +177,9 @@ class RenderRunCreate(BaseModel):
     resource_ids: list[int] = Field(min_length=1, max_length=1_000)
     configuration: dict[str, Any] = Field(default_factory=dict)
     trigger: str = "site_workspace"
+    task_probe: Literal["keyboard-focus-v1", "native-disclosure-v1", "native-variant-v1"] | None = (
+        None
+    )
 
     @model_validator(mode="after")
     def validate_resource_ids(self) -> "RenderRunCreate":
@@ -180,6 +187,8 @@ class RenderRunCreate(BaseModel):
             raise ValueError("resource_ids cannot contain duplicates.")
         if self.trigger not in {"site_workspace", "page_workspace"}:
             raise ValueError("trigger is unsupported.")
+        if self.task_probe is not None and len(self.resource_ids) != 1:
+            raise ValueError("A task probe requires exactly one explicitly selected Page.")
         return self
 
 

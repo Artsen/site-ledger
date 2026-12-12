@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 OBSERVABILITY_ABSOLUTE_PAGE_LIMIT = 250
@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     performance_max_provider_requests: int = 1002
     performance_crux_queries_per_minute: int = 120
     crawler_user_agent: str = "WebsiteScanner/0.1"
+    collection_blocked_query_keys: frozenset[str] = frozenset()
+    collection_blocked_path_segments: frozenset[str] = frozenset()
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://127.0.0.1:5173", "http://localhost:5173"]
     )
@@ -45,6 +47,16 @@ class Settings(BaseSettings):
     job_progress_min_interval_seconds: float = 1.0
     job_event_limit_per_job: int = 500
     sqlite_busy_timeout_ms: int = 5000
+
+    @field_validator("collection_blocked_query_keys")
+    @classmethod
+    def normalize_query_keys(cls, keys: frozenset[str]) -> frozenset[str]:
+        return frozenset(key.casefold().replace("_", "-") for key in keys)
+
+    @field_validator("collection_blocked_path_segments")
+    @classmethod
+    def normalize_path_segments(cls, segments: frozenset[str]) -> frozenset[str]:
+        return frozenset(segment.casefold() for segment in segments)
 
     @model_validator(mode="after")
     def validate_job_settings(self) -> "Settings":

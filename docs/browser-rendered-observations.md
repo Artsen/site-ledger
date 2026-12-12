@@ -152,3 +152,61 @@ Site purge removes Site-owned Runs and legacy Scan-bound browser evidence for th
 removing Pages, Scans, snapshots, Performance, Accessibility, notes, or categories. Scan purge
 removes legacy observations and Site-less ad-hoc Runs owned by the Scan; linked Site-owned Runs
 remain independent. Active affected Runs must finish or be cancelled before deletion.
+
+
+## Experimental task probes (explicit single-Page Render Run)
+
+Market Atlas requires observable customer-task states rather than inferring a working journey from a
+static URL or screenshot. A manual Site/Page Render Run may request one allowlisted probe by
+including a top-level "task_probe" field in its existing create payload, for example:
+
+    {"resource_ids": [123], "task_probe": "native-disclosure-v1"}
+
+The capabilities response advertises keyboard-focus-v1 and native-disclosure-v1. The first performs
+Tab and Shift+Tab without activating a control. The second focuses the first eligible, visible,
+initially closed native details/summary control outside a form and attempts to open and close it with
+Enter. It samples at most twelve candidates. Neither probe submits a form, follows a link, fills
+fields, creates an account, selects a product, or places an order. No arbitrary scripts or selectors
+can be supplied through the API. An explicit single active Page is required, private-network scope
+is refused, and known account and transaction paths and query URLs are excluded. Ordinary Scan
+Runs, manual Runs without the option, and later rerenders do not execute a probe.
+
+Normal Page artifacts are captured before simulated input. For the probe, the existing request
+handler fences subsequent requests; Chromium is set offline, CDP blocks further URL requests and
+stops active loading. Failure to establish these conditions prevents input. This is a bounded
+offline observation, not a security isolation certification. The initial Page load still uses the
+existing browser policy and has its documented limitations. A redirect away from the exact
+requested URL prevents input. A changed document identity invalidates retained probe screenshots.
+Probe route/console/error counts describe events actually observed during this phase, not a complete
+count of all browser or network activity. The normal duration includes the probe; do not compare it
+with ordinary Render durations as a performance metric.
+
+The existing immutable RenderedObservation owns the distinct task_probe_manifest text artifact
+and up to three task_probe_before, task_probe_action and task_probe_recovery PNGs. The manifest
+records protocol, mode, observed state, outcome, stop reason, document identity digest, and each
+step's state and image digest/size/dimensions. Missing images, incomplete recovery, blocked
+collection or unavailable controls remain distinguishable. The ordinary viewport and full-page
+artifacts are not replaced. Existing artifact retrieval and deletion apply; no new database tables
+or collector queues. The 2 MB per probe image ceiling and 12-second action budget remain subordinate
+to the existing Page duration limit. A completed Render Run refers to the baseline Page capture;
+a missing or partial probe manifest does not establish interaction success.
+
+These observations do not establish accessibility conformance, live checkout, online enquiry
+completion or error recovery for a backend-dependent customer task. The next integration must bind
+the separate manual Run, exact Page, observation and original image digests to the selected Market
+Atlas assessment before using them in a report. Do not relabel a complete static journey or clear
+a customer-task gap merely because this limited probe ran.
+
+Task probe scope v1 is additionally frozen to the exact selected public HTTPS document's host and path prefix, with no subdomains or redirects. The selected Page must first be inside the saved Site scope. This does not loosen excluded hosts or paths, permit private networks, or replace browser destination checks. Both API capabilities and every compatible worker advertise `task_probe_scope_version=exact-public-document-v1` and the supported modes. Older or mixed worker pools must not be used for automatic Atlas dispatch. Normal Render Runs and their capability rules remain unchanged.
+
+### Native product-option probe
+
+An explicitly selected `native-variant-v1` Render Run exercises one visible native single-select with product-option markup hints after the same offline setup. It requires a nonempty initial choice and a distinct enabled alternative, rejects multiple selectors, personal-data forms and obvious shipping/account/payment fields, and uses the native selection API by index without submission. It records before/action/recovery evidence, stops on a replaced control, changed option identities or values, or document change. No option values, labels or user input are retained in the manifest. The state is a local native selection API observation, not proof of live availability, pricing, stock, pointer/keyboard usability or purchase behavior. The API and workers advertise the mode using the existing capabilities list. The controlled real-renderer network test now covers both disclosure and option selection; it must pass before live use. Existing modes and ordinary Runs are unchanged.
+
+### Request fence lifetime
+
+The task-probe renderer advertises `task_probe_fence_version=close-before-unroute-v1` in API and worker capabilities. It checks the monotonic fence both before asynchronous request metadata collection and immediately before admitting a request. Probe context closure keeps routes installed, including unsuccessful setup and teardown. New manifests report the fence version, whether context closure returned successfully, and route event counts after teardown. An unsuccessful close cannot be presented as a fully observed probe. These local controls and event counts are not proof of network isolation; the real-renderer fixture-server gate still must pass. Ordinary capture teardown remains unchanged.
+
+### Frozen producer contract
+
+New explicit probe Runs freeze `task_probe_fence_version=close-before-unroute-v1` in their server-generated configuration. The worker checks any frozen requirement before capture. Historical configurations without the marker remain readable and executable; an incompatible requirement or a marker on an ordinary Run is rejected. Ordinary rerenders strip both probe configuration fields. A client must not treat a manifest from a newly marked Run as compatible unless its recorded request-fence version satisfies that requirement. This is contract provenance, not a network-isolation test.

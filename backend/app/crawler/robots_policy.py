@@ -119,6 +119,7 @@ class RobotsPolicy:
                 max_redirects=self.config.max_redirects,
                 user_agent=self.config.user_agent,
                 allow_private_networks=self.config.allow_private_networks,
+                public_assessment_policy=self.config.public_assessment_policy,
             ),
             transport=self.transport,
             redirect_validator=self._redirect_checkpoint,

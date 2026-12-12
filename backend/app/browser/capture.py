@@ -10,9 +10,14 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.browser.assessment_network import LAUNCH_ARGS, FrozenBrowserNetwork
 from app.browser.config import BROWSER_POLICY_VERSION, CAPTURE_SCHEMA_VERSION, RENDERER_VERSION
 from app.browser.outcomes import classify_main_navigation
 from app.browser.privacy import redact_text, redact_url, sanitize_headers
+from app.browser.task_probe import MANIFEST_TYPE, ProbeResult, probe_page
+from app.browser.task_probe import MODES as TASK_PROBE_MODES
+from app.browser.task_probe_fence import FENCE_VERSION, TaskRequestFence
+from app.crawler.public_assessment_scope import BROWSER_VERSION
 from app.crawler.scope import ScopeConfig, ScopeEngine
 from app.crawler.security import validate_public_destination
 from app.crawler.url_normalizer import URL_NORMALIZATION_V1_VERSION
@@ -99,6 +104,8 @@ class BrowserRenderer:
         starting_url: str,
         normalization_version: str = URL_NORMALIZATION_V1_VERSION,
     ):
+        if config.public_assessment_policy not in (None, BROWSER_VERSION):
+            raise ValueError("Static assessment scope does not authorize browser requests")
         self.config = config
         self.scope = ScopeEngine(config, starting_url, normalization_version)
         self._playwright: Any = None
@@ -112,7 +119,8 @@ class BrowserRenderer:
 
             self._playwright = await async_playwright().start()
             self.browser = await self._playwright.chromium.launch(
-                headless=True, args=["--no-proxy-server"]
+                headless=True,
+                args=LAUNCH_ARGS if self.config.public_assessment_policy else ["--no-proxy-server"],
             )
             self.browser_version = self.browser.version
         except Exception as exc:
@@ -151,11 +159,19 @@ class BrowserRenderer:
         *,
         after_ready: Callable[[Any], Awaitable[Any]] | None = None,
         capture_artifacts: bool = True,
+        task_probe: str | None = None,
     ) -> CaptureResult:
         from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+        if task_probe is not None and (
+            task_probe not in TASK_PROBE_MODES or after_ready is not None or not capture_artifacts
+        ):
+            raise ValueError(
+                "Task probes require an allowlisted mode and separate baseline artifacts."
+            )
         started = time.monotonic()
         result = CaptureResult()
+        frozen = self.config.public_assessment_policy == BROWSER_VERSION
         context = await self.browser.new_context(
             viewport={
                 "width": self.config.render_viewport_width,
@@ -168,7 +184,9 @@ class BrowserRenderer:
             reduced_motion=self.config.render_reduced_motion,
             service_workers="block",
             accept_downloads=False,
+            offline=frozen,
         )
+        network: FrozenBrowserNetwork | None = None
         page: Any = None
         request_rows: dict[int, dict[str, Any]] = {}
         main_navigation_count = 0
@@ -179,6 +197,10 @@ class BrowserRenderer:
             self.config.render_max_total_network_bytes,
         )
         byte_budget_exhausted = False
+        task_offline = False
+        probe_fence = TaskRequestFence()
+        probe: ProbeResult | None = None
+        probe_events = {"route_blocks": 0, "console_events": 0, "page_errors": 0, "warnings": 0}
         byte_budget_stop_reason: str | None = None
         budget_warning_types: set[str] = set()
         cdp_request_urls: dict[str, str] = {}
@@ -190,11 +212,16 @@ class BrowserRenderer:
             return int((time.monotonic() - started) * 1000)
 
         def warning(kind: str, message: str) -> None:
+            if task_offline:
+                probe_events["warnings"] += 1
+                return
             if len(result.warnings) < 50:
                 result.warnings.append({"type": kind, "message": redact_text(message, 1000)})
 
         async def route_request(route: Any, request: Any) -> None:
             nonlocal main_navigation_count, network_sequence
+            if await probe_fence.abort_if_engaged(route):
+                return
             network_sequence += 1
             sequence = network_sequence
             reason: str | None = None
@@ -243,6 +270,10 @@ class BrowserRenderer:
                 "blocked_by_policy": bool(reason),
                 "policy_reason": reason,
             }
+            # Destination and header reads above await I/O. Recheck the fence
+            # immediately before recording/continuing a pre-existing request.
+            if await probe_fence.abort_if_engaged(route):
+                return
             if len(result.network) < self.config.render_max_network_entries:
                 result.network.append(row)
                 request_rows[id(request)] = row
@@ -342,7 +373,14 @@ class BrowserRenderer:
                 request_finished(request)
 
         try:
-            await context.route("**/*", route_request)
+            if frozen:
+                network = FrozenBrowserNetwork(
+                    self.scope, url, result, probe=task_probe is not None
+                )
+                if reason := network.reason(url):
+                    raise ValueError(reason)
+            else:
+                await context.route("**/*", route_request)
             await context.add_init_script("""
                 Object.defineProperty(window, 'open', {value: () => null});
                 class BlockedWebSocket {
@@ -356,6 +394,8 @@ class BrowserRenderer:
             """)
             page = await context.new_page()
             cdp = await context.new_cdp_session(page)
+            if network is not None:
+                await network.install(cdp)
             await cdp.send("Network.enable")
             cdp.on(
                 "Network.requestWillBeSent",
@@ -395,6 +435,9 @@ class BrowserRenderer:
             page.on("popup", lambda popup: asyncio.create_task(self._close_popup(popup, warning)))
 
             def console_seen(message: Any) -> None:
+                if task_offline:
+                    probe_events["console_events"] += 1
+                    return
                 if len(result.console) >= self.config.render_max_console_entries:
                     result.console_truncated = True
                     return
@@ -413,6 +456,9 @@ class BrowserRenderer:
                 )
 
             def error_seen(error: Any) -> None:
+                if task_offline:
+                    probe_events["page_errors"] += 1
+                    return
                 if len(result.page_errors) >= self.config.render_max_page_errors:
                     result.page_errors_truncated = True
                     return
@@ -465,12 +511,27 @@ class BrowserRenderer:
                     result.callback_result = await after_ready(page)
                 if capture_artifacts:
                     await self._capture_artifacts(page, result, warning)
+                if task_probe is not None:
+                    # Baseline Page evidence is retained before any simulated input.
+                    task_offline = True
+                    probe_fence.engage()
+                    if network is not None:
+                        await network.stop()
+                    probe = await probe_page(
+                        page,
+                        cdp,
+                        task_probe,
+                        max_screenshot_bytes=self.config.render_max_screenshot_bytes,
+                        expected_url=url,
+                    )
                 if result.warnings or result.page_errors:
                     result.state = "completed_with_warnings"
         except asyncio.CancelledError:
             result.state = "cancelled"
             raise
         except Exception as exc:
+            if network is not None:
+                main_navigation_status = network.main_status
             if byte_budget_exhausted:
                 result.state = "completed_with_warnings"
                 result.error_type = "network_byte_budget_exceeded"
@@ -489,22 +550,83 @@ class BrowserRenderer:
                 result.error_type = type(exc).__name__[:64]
                 result.error_message = redact_text(str(exc), 8000)
         finally:
-            try:
-                await context.unroute_all(behavior="ignoreErrors")
-            except Exception as exc:
-                warning("route_teardown_failed", str(exc))
-                if result.state == "completed":
-                    result.state = "completed_with_warnings"
-            if event_tasks:
-                await asyncio.gather(*event_tasks, return_exceptions=True)
-            result.total_network_bytes = byte_budget.total
-            result.duration_ms = elapsed()
-            try:
-                await context.close()
-            except Exception as exc:
-                warning("context_close_failed", str(exc))
-                if result.state == "completed":
-                    result.state = "completed_with_warnings"
+            if network is not None:
+                try:
+                    await network.stop()
+                except Exception as exc:
+                    result.state = "failed"
+                    result.error_type = "assessment_network_close_failed"
+                    result.error_message = type(exc).__name__
+            if task_probe is None and not frozen:
+                # Keep the existing ordinary capture teardown behavior.
+                try:
+                    await context.unroute_all(behavior="ignoreErrors")
+                except Exception as exc:
+                    warning("route_teardown_failed", str(exc))
+                    if result.state == "completed":
+                        result.state = "completed_with_warnings"
+                if event_tasks:
+                    await asyncio.gather(*event_tasks, return_exceptions=True)
+                result.total_network_bytes = byte_budget.total
+                result.duration_ms = elapsed()
+                try:
+                    await context.close()
+                except Exception as exc:
+                    warning("context_close_failed", str(exc))
+                    if result.state == "completed":
+                        result.state = "completed_with_warnings"
+            else:
+                # Do not remove routes before closing a probe context, including
+                # failure/cancellation paths and failed offline setup.
+                context_closed = False
+                try:
+                    await probe_fence.close_context(context)
+                    context_closed = True
+                except Exception as exc:
+                    warning("context_close_failed", str(exc))
+                    if frozen:
+                        result.state = "failed"
+                        result.error_type = "assessment_context_close_failed"
+                        result.error_message = type(exc).__name__
+                    elif result.state == "completed":
+                        result.state = "completed_with_warnings"
+                if event_tasks:
+                    await asyncio.gather(*event_tasks, return_exceptions=True)
+                result.total_network_bytes = (
+                    network.total_bytes if network is not None else byte_budget.total
+                )
+                result.duration_ms = elapsed()
+                if probe is not None:
+                    probe_events["route_blocks"] = probe_fence.blocked + (
+                        network.sealed_blocks if network else 0
+                    )
+                    probe.manifest.update(
+                        route_event_counts=dict(probe_events),
+                        request_fence_version=FENCE_VERSION,
+                        context_closed=context_closed,
+                    )
+                    if not context_closed:
+                        if probe.manifest["state"] == "observed":
+                            probe.manifest["state"] = "partial"
+                        probe.manifest.setdefault("stop_reason", "context_close_unconfirmed")
+                    result.artifacts.append(
+                        CapturedArtifact(
+                            MANIFEST_TYPE,
+                            probe.encoded(),
+                            "text/plain; charset=utf-8",
+                            gzip_content=True,
+                        )
+                    )
+                    for image in probe.images:
+                        result.artifacts.append(
+                            CapturedArtifact(
+                                image.artifact_type,
+                                image.content,
+                                "image/png",
+                                image.width,
+                                image.height,
+                            )
+                        )
         return result
 
     async def _capture_artifacts(self, page: Any, result: CaptureResult, warning: Any) -> None:

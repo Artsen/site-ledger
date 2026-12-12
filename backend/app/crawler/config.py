@@ -5,6 +5,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import cast
 
+from app.crawler.public_assessment_scope import BROWSER_VERSION, SUPPORTED_VERSIONS
+
 CRAWL_POLICY_VERSION = "crawl-policy-v3-static-robots"
 ROBOTS_POLICY_VERSION = "robots-policy-v1-static"
 # Only StaticPageCrawler enforces this policy; independent browser/Source collectors do not.
@@ -66,6 +68,15 @@ class ScopeConfigValidationError(ValueError):
 def validate_crawl_config(values: Mapping[str, object]) -> None:
     if not isinstance(values, Mapping):
         raise ScopeConfigValidationError("scope_config must be an object")
+
+    policy = values.get("public_assessment_policy")
+    if policy is not None:
+        if policy not in SUPPORTED_VERSIONS:
+            raise ScopeConfigValidationError("Unsupported public assessment policy")
+        if policy != BROWSER_VERSION and values.get("render_mode") != "none":
+            raise ScopeConfigValidationError(
+                "Public assessment policy is static-only pending browser verification"
+            )
 
     for name, limit in CRAWL_LIMITS.items():
         value = values.get(name)

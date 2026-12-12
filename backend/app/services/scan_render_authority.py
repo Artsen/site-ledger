@@ -186,6 +186,8 @@ def _summary_for_scan(
         deleted = deleted_by_run.get(run.id, 0)
         return ScanRenderSummary(
             authority="render_run",
+            public_assessment_policy=run.configuration_json.get("public_assessment_policy"),
+            public_assessment_contract=run.configuration_json.get("public_assessment_contract"),
             selected_count=scan.rendered_selected_count,
             render_run_id=run.id,
             status=run.status,

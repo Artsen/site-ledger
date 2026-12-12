@@ -318,3 +318,70 @@ def test_active_run_rejects_deleting_targets_without_observations(db_session, tm
     db_session.expire_all()
     assert db_session.get(RenderRunTarget, targets[0].id).evidence_deleted_at is None
     assert db_session.get(RenderRunTarget, targets[1].id).evidence_deleted_at is not None
+
+
+def test_task_probe_is_explicit_one_page_and_not_carried_into_rerender(db_session) -> None:
+    site, resources = _site_with_pages(db_session)
+    client, factory = _client(db_session)
+    with client:
+        path = f"/api/sites/{site.id}/render-runs"
+        for payload in (
+            {"resource_ids": [r.id for r in resources], "task_probe": "native-disclosure-v1"},
+            {"resource_ids": [resources[0].id], "task_probe": "arbitrary-script"},
+            {
+                "resource_ids": [resources[0].id],
+                "configuration": {"task_probe": "keyboard-focus-v1"},
+            },
+        ):
+            assert client.post(path, json=payload).status_code == 422
+        result = client.post(
+            path, json={"resource_ids": [resources[0].id], "task_probe": "keyboard-focus-v1"}
+        )
+        assert result.status_code == 202
+        assert result.json()["configuration_json"]["task_probe"] == "keyboard-focus-v1"
+        frozen = result.json()["configuration_json"]
+        assert frozen["allowed_host_patterns"] == ["example.com"]
+        assert frozen["included_path_prefixes"] == ["/0"]
+        assert frozen["follow_subdomains"] is False
+        assert frozen["max_redirects"] == 0
+        assert frozen["task_probe_fence_version"] == "close-before-unroute-v1"
+        ordinary = client.post(path, json={"resource_ids": [resources[1].id]})
+        assert ordinary.status_code == 202
+        assert "task_probe" not in ordinary.json()["configuration_json"]
+        assert "task_probe_fence_version" not in ordinary.json()["configuration_json"]
+        with factory() as db:
+            run = db.get(RenderRun, result.json()["id"])
+            assert run is not None and len(run.targets) == 1
+            target = run.targets[0].id
+        rerender = client.post(
+            f"{path}/{result.json()['id']}/rerender", json={"target_ids": [target]}
+        )
+        assert rerender.status_code == 202
+        assert "task_probe" not in rerender.json()["configuration_json"]
+        assert "task_probe_fence_version" not in rerender.json()["configuration_json"]
+        variant = client.post(
+            path, json={"resource_ids": [resources[0].id], "task_probe": "native-variant-v1"}
+        )
+        assert variant.status_code == 202
+        assert variant.json()["configuration_json"]["task_probe"] == "native-variant-v1"
+        assert (
+            variant.json()["configuration_json"]["task_probe_fence_version"]
+            == "close-before-unroute-v1"
+        )
+
+
+def test_task_probe_rejects_private_network_and_transaction_page(db_session) -> None:
+    site, resources = _site_with_pages(db_session, count=1)
+    site.scope_config = {"allowed_host_patterns": ["example.com"], "allow_private_networks": True}
+    db_session.commit()
+    client, _factory = _client(db_session)
+    with client:
+        path = f"/api/sites/{site.id}/render-runs"
+        payload = {"resource_ids": [resources[0].id], "task_probe": "native-disclosure-v1"}
+        assert client.post(path, json=payload).status_code == 422
+    site.scope_config = {"allowed_host_patterns": ["example.com"]}
+    resources[0].normalized_url = "https://example.com/checkout"
+    resources[0].path = "/checkout"
+    db_session.commit()
+    with client:
+        assert client.post(path, json=payload).status_code == 422

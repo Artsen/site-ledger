@@ -15,6 +15,7 @@ from app.config import get_settings
 from app.database import is_transient_database_lock
 from app.models import (
     BackgroundJob,
+    RenderRun,
     Scan,
     SourceRefresh,
 )
@@ -213,6 +214,7 @@ class ScanJobHandler:
             scan = db.get(Scan, job.scan_id)
             if scan is None:
                 raise ValueError("Scan not found.")
+            background_jobs.validate_assessment_job(job, scan.scope_config)
             coordinator = ScanExecutionCoordinator(
                 db,
                 self.store,
@@ -532,6 +534,15 @@ class RenderRunJobHandler:
         run_id = job.render_run_id or int(job.payload_json.get("render_run_id", 0))
         if not run_id:
             raise ValueError("Rendered capture job is missing render_run_id.")
+        with self.session_factory() as db:
+            subject = db.get(RenderRun, run_id)
+            if subject is None:
+                raise ValueError("Render Run not found.")
+            background_jobs.validate_assessment_job(job, subject.configuration_json)
+            if subject.source_scan_id is not None:
+                scan = db.get(Scan, subject.source_scan_id)
+                if scan is not None:
+                    background_jobs.validate_assessment_job(job, scan.scope_config)
         run = await execute_render_run(
             self.session_factory,
             run_id,

@@ -7,6 +7,7 @@ from urllib.parse import urljoin
 
 import httpx
 
+from app.crawler.public_assessment_scope import BROWSER_VERSION, SUPPORTED_VERSIONS, exclusion
 from app.crawler.resource_classification import classify_response
 from app.crawler.secure_transport import PinnedAsyncHTTPTransport
 from app.crawler.security import validate_destination_url, validate_public_destination
@@ -40,6 +41,14 @@ class FetchLimits:
     user_agent: str
     allow_private_networks: bool = False
     metadata_only_non_html: bool = False
+    public_assessment_policy: str | None = None
+
+    def __post_init__(self) -> None:
+        if (
+            self.public_assessment_policy is not None
+            and self.public_assessment_policy not in SUPPORTED_VERSIONS
+        ):
+            raise ValueError("Unsupported public assessment policy")
 
 
 @dataclass(frozen=True)
@@ -144,9 +153,27 @@ class SafeHttpFetcher:
         redirect_chain: list[dict[str, Any]] = []
 
         for _hop in range(self.limits.max_redirects + 1):
+            if self.limits.public_assessment_policy is not None:
+                denied = exclusion(current_url, policy=self.limits.public_assessment_policy)
+                if denied:
+                    raise RedirectFailureError(
+                        "scope_excluded", denied, current_url, None, None, redirect_chain
+                    )
             await self._validate_destination(current_url)
+            # Supplied clients are connection-pool adapters, not a way to add
+            # query parameters, authentication or another Host to a scoped URL.
+            if (
+                client.params
+                or client.auth is not None
+                or any(name in client.headers for name in FORBIDDEN_CALLER_HEADERS | {"host"})
+            ):
+                raise ValueError("Supplied crawler client must use anonymous, unmodified URLs")
             client.cookies.clear()
-            async with client.stream("GET", current_url, headers=request_headers) as response:
+            # Never inherit redirect behavior from a supplied client. Every
+            # hop must return to this loop for scope and destination checks.
+            async with client.stream(
+                "GET", current_url, headers=request_headers, follow_redirects=False
+            ) as response:
                 if response.status_code not in REDIRECT_STATUSES:
                     (
                         content,
@@ -192,6 +219,22 @@ class SafeHttpFetcher:
                         _sanitized_response_headers(response.headers),
                         redirect_chain,
                     ) from exc
+                if self.limits.public_assessment_policy is not None:
+                    policy = self.limits.public_assessment_policy
+                    denied = (
+                        exclusion(location, str(response.url), policy=policy)
+                        if policy == BROWSER_VERSION
+                        else exclusion(resolved_url, policy=policy)
+                    )
+                    if denied:
+                        raise RedirectFailureError(
+                            "scope_excluded",
+                            denied,
+                            str(response.url),
+                            response.status_code,
+                            _sanitized_response_headers(response.headers),
+                            redirect_chain,
+                        )
                 if self.redirect_validator is not None:
                     ok, error_type, message, normalized_url = await self.redirect_validator(
                         resolved_url

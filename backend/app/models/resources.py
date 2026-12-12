@@ -4,18 +4,22 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import (
     JSON,
     CheckConstraint,
+    Connection,
     ForeignKey,
     Index,
     Integer,
     String,
+    Table,
     Text,
     UniqueConstraint,
+    event,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
 from app.database import UTCDateTime as DateTime
+from app.models.assessment_claim import CREATE_CLAIM_GUARD
 
 if TYPE_CHECKING:
     from app.models.accessibility import AccessibilityRun
@@ -1124,6 +1128,12 @@ class BackgroundJob(Base):
         ),
         Index("ix_background_jobs_type_status", "job_type", "status"),
     )
+
+
+@event.listens_for(BackgroundJob.__table__, "after_create")
+def _install_claim_guard(table: Table, connection: Connection, **kwargs: Any) -> None:
+    if connection.dialect.name == "sqlite":
+        connection.exec_driver_sql(CREATE_CLAIM_GUARD)
 
 
 class JobEvent(Base):

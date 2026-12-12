@@ -4,8 +4,20 @@ import math
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from app.browser.task_probe import IMAGE_TYPES, MANIFEST_TYPE
+from app.browser.task_probe import MODES as TASK_PROBE_MODES
+from app.browser.task_probe_fence import FENCE_VERSION
+from app.browser.task_probe_scope import SCOPE_VERSION
+from app.crawler.public_assessment_scope import browser_contract
+
 RENDER_MODES = ("none", "starting_page", "all_eligible")
-ARTIFACT_TYPES = ("rendered_dom", "viewport_screenshot", "full_page_screenshot")
+ARTIFACT_TYPES = (
+    "rendered_dom",
+    "viewport_screenshot",
+    "full_page_screenshot",
+    MANIFEST_TYPE,
+    *IMAGE_TYPES,
+)
 BROWSER_ENGINE = "chromium"
 RENDERER_VERSION = "2"
 BROWSER_POLICY_VERSION = "2"
@@ -79,6 +91,7 @@ STRING_LIMITS = {
 
 def capabilities() -> dict[str, Any]:
     return {
+        "public_assessment": browser_contract(),
         "defaults": asdict(DEFAULTS),
         "limits": {
             key: {"minimum": value[0], "maximum": value[1]} for key, value in LIMITS.items()
@@ -86,6 +99,9 @@ def capabilities() -> dict[str, Any]:
         "supported_modes": list(RENDER_MODES),
         "browser_engine": BROWSER_ENGINE,
         "artifact_types": list(ARTIFACT_TYPES),
+        "task_probe_modes": list(TASK_PROBE_MODES),
+        "task_probe_scope_version": SCOPE_VERSION,
+        "task_probe_fence_version": FENCE_VERSION,
         "allowed_request_methods": ["GET", "HEAD", "OPTIONS"],
         "service_workers": "blocked",
     }
