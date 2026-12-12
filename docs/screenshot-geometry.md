@@ -32,3 +32,10 @@ The real Chromium gate wraps BrowserRenderer._capture_artifacts itself; this
 application-level gate, API persistence, consumer compatibility, Ruff and mypy
 have not been run in the selected-module environment. Test scale-aware full
 page capture and exact Atlas crop/export consumption before merging.
+
+The new per-artifact marker is `metadata_json.screenshot_geometry =
+physical-pixels-v1`. Older records have no marker and retain their historical
+CSS metadata interpretation. Coordinate the Atlas reader change before release;
+never infer the unit from the numeric values. Probe screenshot schema remains
+unchanged. Ledger's 50 MP producer ceiling is distinct from Atlas's stricter
+32 MP PDF/display ingestion cap.

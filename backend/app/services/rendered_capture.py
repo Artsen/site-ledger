@@ -152,7 +152,7 @@ def persist_capture(
                 artifact_type=artifact.artifact_type,
                 width=artifact.width,
                 height=artifact.height,
-                metadata_json={},
+                metadata_json=artifact.metadata_json,
             )
         )
     db.commit()

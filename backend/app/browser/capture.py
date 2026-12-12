@@ -34,6 +34,7 @@ class CapturedArtifact:
     width: int | None = None
     height: int | None = None
     gzip_content: bool = False
+    metadata_json: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -658,7 +659,10 @@ class BrowserRenderer:
                     full_page=full_page,
                 )
                 result.artifacts.append(
-                    CapturedArtifact(kind, image.content, "image/png", image.width, image.height)
+                    CapturedArtifact(
+                        kind, image.content, "image/png", image.width, image.height,
+                        metadata_json={"screenshot_geometry": "physical-pixels-v1"},
+                    )
                 )
             except ScreenshotGeometryError as exc:
                 warning(exc.reason, f"{kind} omitted: {exc.reason}.")
