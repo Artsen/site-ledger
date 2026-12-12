@@ -14,6 +14,7 @@ from app.browser.assessment_network import LAUNCH_ARGS, FrozenBrowserNetwork
 from app.browser.config import BROWSER_POLICY_VERSION, CAPTURE_SCHEMA_VERSION, RENDERER_VERSION
 from app.browser.outcomes import classify_main_navigation
 from app.browser.privacy import redact_text, redact_url, sanitize_headers
+from app.browser.screenshot_geometry import ScreenshotGeometryError, capture_screenshot
 from app.browser.task_probe import MANIFEST_TYPE, ProbeResult, probe_page
 from app.browser.task_probe import MODES as TASK_PROBE_MODES
 from app.browser.task_probe_fence import FENCE_VERSION, TaskRequestFence
@@ -33,6 +34,7 @@ class CapturedArtifact:
     width: int | None = None
     height: int | None = None
     gzip_content: bool = False
+    metadata_json: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -644,53 +646,39 @@ class BrowserRenderer:
                 )
         except Exception as exc:
             warning("dom_capture_failed", str(exc))
-        try:
-            png = await page.screenshot(type="png", animations="disabled", caret="hide")
-            if len(png) <= self.config.render_max_screenshot_bytes:
+
+        async def retain_screenshot(full_page: bool) -> None:
+            kind = "full_page_screenshot" if full_page else "viewport_screenshot"
+            try:
+                image = await capture_screenshot(
+                    page,
+                    viewport_width=self.config.render_viewport_width,
+                    viewport_height=self.config.render_viewport_height,
+                    device_scale_factor=self.config.render_device_scale_factor,
+                    max_bytes=self.config.render_max_screenshot_bytes,
+                    max_full_page_height=self.config.render_max_full_page_height,
+                    full_page=full_page,
+                )
                 result.artifacts.append(
                     CapturedArtifact(
-                        "viewport_screenshot",
-                        png,
+                        kind,
+                        image.content,
                         "image/png",
-                        self.config.render_viewport_width,
-                        self.config.render_viewport_height,
+                        image.width,
+                        image.height,
+                        metadata_json={"screenshot_geometry": "physical-pixels-v1"},
                     )
                 )
-            else:
-                warning("artifact_too_large", "Viewport screenshot exceeded its byte limit.")
-        except Exception as exc:
-            warning("screenshot_failed", str(exc))
-        if not self.config.render_capture_full_page:
-            return
-        try:
-            height = int(
-                await page.evaluate(
-                    "Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)"
-                )
-            )
-            if height > self.config.render_max_full_page_height:
+            except ScreenshotGeometryError as exc:
+                warning(exc.reason, f"{kind} omitted: {exc.reason}.")
+            except Exception as exc:
                 warning(
-                    "full_page_height_exceeded",
-                    "Full-page screenshot was omitted because the page was too tall.",
+                    "full_page_screenshot_failed" if full_page else "screenshot_failed", str(exc)
                 )
-                return
-            png = await page.screenshot(
-                type="png", full_page=True, animations="disabled", caret="hide"
-            )
-            if len(png) <= self.config.render_max_screenshot_bytes:
-                result.artifacts.append(
-                    CapturedArtifact(
-                        "full_page_screenshot",
-                        png,
-                        "image/png",
-                        self.config.render_viewport_width,
-                        height,
-                    )
-                )
-            else:
-                warning("artifact_too_large", "Full-page screenshot exceeded its byte limit.")
-        except Exception as exc:
-            warning("full_page_screenshot_failed", str(exc))
+
+        await retain_screenshot(False)
+        if self.config.render_capture_full_page:
+            await retain_screenshot(True)
 
     async def _dismiss_dialog(self, dialog: Any, warning: Any) -> None:
         warning("dialog_dismissed", f"Dismissed {dialog.type} dialog: {dialog.message[:500]}")
