@@ -646,6 +646,7 @@ class BrowserRenderer:
                 )
         except Exception as exc:
             warning("dom_capture_failed", str(exc))
+
         async def retain_screenshot(full_page: bool) -> None:
             kind = "full_page_screenshot" if full_page else "viewport_screenshot"
             try:
@@ -660,14 +661,20 @@ class BrowserRenderer:
                 )
                 result.artifacts.append(
                     CapturedArtifact(
-                        kind, image.content, "image/png", image.width, image.height,
+                        kind,
+                        image.content,
+                        "image/png",
+                        image.width,
+                        image.height,
                         metadata_json={"screenshot_geometry": "physical-pixels-v1"},
                     )
                 )
             except ScreenshotGeometryError as exc:
                 warning(exc.reason, f"{kind} omitted: {exc.reason}.")
             except Exception as exc:
-                warning("full_page_screenshot_failed" if full_page else "screenshot_failed", str(exc))
+                warning(
+                    "full_page_screenshot_failed" if full_page else "screenshot_failed", str(exc)
+                )
 
         await retain_screenshot(False)
         if self.config.render_capture_full_page:

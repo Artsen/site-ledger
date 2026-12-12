@@ -44,7 +44,7 @@ def png_dimensions(raw: bytes) -> tuple[int, int]:
         chunks += 1
         if end + 4 > len(raw) or chunks > 8192:
             break
-        if zlib.crc32(view[offset + 4:end]) != struct.unpack_from(">I", raw, end)[0]:
+        if zlib.crc32(view[offset + 4 : end]) != struct.unpack_from(">I", raw, end)[0]:
             break
         if kind == b"IHDR" and offset != 8:
             break
