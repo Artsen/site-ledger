@@ -10,12 +10,14 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.browser.assessment_network import LAUNCH_ARGS, FrozenBrowserNetwork
 from app.browser.config import BROWSER_POLICY_VERSION, CAPTURE_SCHEMA_VERSION, RENDERER_VERSION
 from app.browser.outcomes import classify_main_navigation
 from app.browser.privacy import redact_text, redact_url, sanitize_headers
 from app.browser.task_probe import MANIFEST_TYPE, ProbeResult, probe_page
 from app.browser.task_probe import MODES as TASK_PROBE_MODES
 from app.browser.task_probe_fence import FENCE_VERSION, TaskRequestFence
+from app.crawler.public_assessment_scope import BROWSER_VERSION
 from app.crawler.scope import ScopeConfig, ScopeEngine
 from app.crawler.security import validate_public_destination
 from app.crawler.url_normalizer import URL_NORMALIZATION_V1_VERSION
@@ -102,7 +104,7 @@ class BrowserRenderer:
         starting_url: str,
         normalization_version: str = URL_NORMALIZATION_V1_VERSION,
     ):
-        if config.public_assessment_policy is not None:
+        if config.public_assessment_policy not in (None, BROWSER_VERSION):
             raise ValueError("Static assessment scope does not authorize browser requests")
         self.config = config
         self.scope = ScopeEngine(config, starting_url, normalization_version)
@@ -117,7 +119,8 @@ class BrowserRenderer:
 
             self._playwright = await async_playwright().start()
             self.browser = await self._playwright.chromium.launch(
-                headless=True, args=["--no-proxy-server"]
+                headless=True,
+                args=LAUNCH_ARGS if self.config.public_assessment_policy else ["--no-proxy-server"],
             )
             self.browser_version = self.browser.version
         except Exception as exc:
@@ -168,6 +171,7 @@ class BrowserRenderer:
             )
         started = time.monotonic()
         result = CaptureResult()
+        frozen = self.config.public_assessment_policy == BROWSER_VERSION
         context = await self.browser.new_context(
             viewport={
                 "width": self.config.render_viewport_width,
@@ -180,6 +184,12 @@ class BrowserRenderer:
             reduced_motion=self.config.render_reduced_motion,
             service_workers="block",
             accept_downloads=False,
+            offline=frozen,
+        )
+        network = (
+            FrozenBrowserNetwork(self.scope, url, result, probe=task_probe is not None)
+            if frozen
+            else None
         )
         page: Any = None
         request_rows: dict[int, dict[str, Any]] = {}
@@ -367,7 +377,10 @@ class BrowserRenderer:
                 request_finished(request)
 
         try:
-            await context.route("**/*", route_request)
+            if network is not None and (reason := network.reason(url)):
+                raise ValueError(reason)
+            if network is None:
+                await context.route("**/*", route_request)
             await context.add_init_script("""
                 Object.defineProperty(window, 'open', {value: () => null});
                 class BlockedWebSocket {
@@ -381,6 +394,8 @@ class BrowserRenderer:
             """)
             page = await context.new_page()
             cdp = await context.new_cdp_session(page)
+            if network is not None:
+                await network.install(cdp)
             await cdp.send("Network.enable")
             cdp.on(
                 "Network.requestWillBeSent",
@@ -500,6 +515,8 @@ class BrowserRenderer:
                     # Baseline Page evidence is retained before any simulated input.
                     task_offline = True
                     probe_fence.engage()
+                    if network is not None:
+                        await network.stop()
                     probe = await probe_page(
                         page,
                         cdp,
@@ -513,6 +530,8 @@ class BrowserRenderer:
             result.state = "cancelled"
             raise
         except Exception as exc:
+            if network is not None:
+                main_navigation_status = network.main_status
             if byte_budget_exhausted:
                 result.state = "completed_with_warnings"
                 result.error_type = "network_byte_budget_exceeded"
@@ -531,7 +550,9 @@ class BrowserRenderer:
                 result.error_type = type(exc).__name__[:64]
                 result.error_message = redact_text(str(exc), 8000)
         finally:
-            if task_probe is None:
+            if network is not None:
+                await network.stop()
+            if task_probe is None and network is None:
                 # Keep the existing ordinary capture teardown behavior.
                 try:
                     await context.unroute_all(behavior="ignoreErrors")
@@ -562,10 +583,14 @@ class BrowserRenderer:
                         result.state = "completed_with_warnings"
                 if event_tasks:
                     await asyncio.gather(*event_tasks, return_exceptions=True)
-                result.total_network_bytes = byte_budget.total
+                result.total_network_bytes = (
+                    network.total_bytes if network is not None else byte_budget.total
+                )
                 result.duration_ms = elapsed()
                 if probe is not None:
-                    probe_events["route_blocks"] = probe_fence.blocked
+                    probe_events["route_blocks"] = probe_fence.blocked + (
+                        network.sealed_blocks if network else 0
+                    )
                     probe.manifest.update(
                         route_event_counts=dict(probe_events),
                         request_fence_version=FENCE_VERSION,

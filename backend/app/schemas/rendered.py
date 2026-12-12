@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class RenderCapabilitiesRead(BaseModel):
+    public_assessment: dict[str, Any] | None = None
     defaults: dict[str, Any]
     limits: dict[str, dict[str, float]]
     supported_modes: list[str]

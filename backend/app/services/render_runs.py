@@ -21,6 +21,12 @@ from app.browser.task_probe import MODES as TASK_PROBE_MODES
 from app.browser.task_probe_fence import FENCE_FIELD, FENCE_VERSION, validate_frozen_fence
 from app.browser.task_probe_scope import exact_scope, verify_frozen
 from app.config import get_settings
+from app.crawler.public_assessment_scope import (
+    BROWSER_VERSION,
+    CONTRACT_FIELD,
+    browser_contract,
+    validate_browser_contract,
+)
 from app.crawler.scope import ScopeConfig, ScopeEngine
 from app.models import (
     RenderedArtifact,
@@ -148,7 +154,7 @@ def create_rerender_run(
 
 def create_scan_render_run(db: Session, scan: Scan, snapshots: list[ResourceSnapshot]) -> RenderRun:
     config = ScopeConfig.from_dict(scan.scope_config)
-    if config.public_assessment_policy is not None:
+    if config.public_assessment_policy not in (None, BROWSER_VERSION):
         raise ValueError("Static assessment scope does not authorize a render Run")
     configuration = config.to_dict()
     configuration["render_mode"] = "all_eligible"
@@ -215,13 +221,25 @@ def _create_frozen_run(
 def _effective_configuration(
     db: Session, site: WebsiteProperty, overrides: dict[str, Any], target_count: int
 ) -> dict[str, Any]:
-    unknown = set(overrides) - RENDER_CONFIGURATION_FIELDS
+    unknown = (
+        set(overrides) - RENDER_CONFIGURATION_FIELDS - {"public_assessment_policy", CONTRACT_FIELD}
+    )
     if unknown:
         raise ValueError(f"Unsupported render configuration: {', '.join(sorted(unknown))}.")
     values = ScopeConfig.from_dict(site.scope_config).to_dict()
-    if values.get("public_assessment_policy") is not None:
+    if values.get("public_assessment_policy") not in (None, BROWSER_VERSION):
         raise ValueError("Static assessment scope does not authorize a render Run")
+    if (
+        "public_assessment_policy" in overrides
+        and overrides["public_assessment_policy"] != BROWSER_VERSION
+    ):
+        raise ValueError("Cannot downgrade or replace the frozen browser policy")
     values.update(overrides)
+    if values.get("public_assessment_policy") == BROWSER_VERSION:
+        values.setdefault(CONTRACT_FIELD, browser_contract())
+    validate_browser_contract(values)
+    if values.get("public_assessment_policy") and values.get("allow_private_networks"):
+        raise ValueError("Frozen public assessments require public destinations")
     values["render_mode"] = "all_eligible"
     values["render_max_pages"] = target_count
     values["max_pages"] = max(target_count, 1)

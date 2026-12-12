@@ -8,11 +8,19 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
+from app.crawler.public_assessment_scope import (
+    BROWSER_VERSION,
+    CONTRACT_FIELD,
+    browser_contract,
+    validate_browser_contract,
+)
 from app.models import BackgroundJob, JobEvent, RenderRun, Scan, SourceRefresh, WorkerInstance
+from app.models.assessment_claim import CLAIM_GUARD
 from app.schemas.jobs import WorkerHealth
 from app.services.job_types import (
     ACTIVE_JOB_STATUSES,
@@ -65,6 +73,63 @@ def presentation_status(job: BackgroundJob, worker_health: WorkerHealth | None =
     return job.status
 
 
+def _compatible_browser(metadata: dict[str, Any]) -> bool:
+    browser = metadata.get("browser")
+    return (
+        isinstance(browser, dict)
+        and browser.get("public_assessment") == browser_contract()
+        and browser.get("engine") == "chromium"
+        and browser.get("chromium_installed") is True
+        and browser.get("browser_policy_version") == "2"
+        and all(
+            isinstance(browser.get(key), str) and browser[key].strip()
+            for key in ("browser_version", "playwright_version")
+        )
+    )
+
+
+def has_assessment_claim_guard(db: Session) -> bool:
+    return db.get_bind().dialect.name == "sqlite" and bool(
+        db.scalar(
+            text("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name=:name"),
+            {"name": CLAIM_GUARD},
+        )
+    )
+
+
+def _assessment_job(
+    db: Session, configuration: dict[str, Any], payload: dict[str, Any]
+) -> dict[str, Any]:
+    validate_browser_contract(configuration)
+    if configuration.get("public_assessment_policy") != BROWSER_VERSION:
+        return payload
+    if not has_assessment_claim_guard(db):
+        raise ValueError("Frozen assessment worker claim guard is unavailable")
+    health = worker_health(db, get_settings().job_worker_offline_seconds)
+    if (
+        health.total_concurrency < 1
+        or not health.online_workers
+        or not all(_compatible_browser(w) for w in health.worker_capabilities)
+    ):
+        raise ValueError("Frozen assessment requires a compatible online worker pool")
+    return {
+        **payload,
+        "public_assessment_policy": BROWSER_VERSION,
+        CONTRACT_FIELD: browser_contract(),
+    }
+
+
+def validate_assessment_job(job: BackgroundJob, configuration: dict[str, Any]) -> None:
+    validate_browser_contract(configuration)
+    validate_browser_contract(job.payload_json)
+    frozen = configuration.get("public_assessment_policy")
+    required = job.payload_json.get("public_assessment_policy")
+    if (required is not None or frozen == BROWSER_VERSION) and not (
+        required == frozen == BROWSER_VERSION
+    ):
+        raise ValueError("Assessment job and frozen Run policy differ")
+
+
 def enqueue_scan_job(
     db: Session,
     scan: Scan,
@@ -72,6 +137,13 @@ def enqueue_scan_job(
     priority: int = 100,
     payload: dict[str, Any] | None = None,
 ) -> BackgroundJob:
+    if (
+        scan.website_property is not None
+        and (scan.website_property.scope_config or {}).get("public_assessment_policy")
+        == BROWSER_VERSION
+        and scan.scope_config.get("public_assessment_policy") != BROWSER_VERSION
+    ):
+        raise ValueError("Cannot downgrade the frozen Site policy for a Scan")
     return _enqueue_job(
         db,
         job_type=JOB_TYPE_SCAN,
@@ -79,7 +151,7 @@ def enqueue_scan_job(
         scan_id=scan.id,
         website_property_id=scan.website_property_id,
         priority=priority,
-        payload=payload or {"scan_id": scan.id},
+        payload=_assessment_job(db, scan.scope_config, payload or {"scan_id": scan.id}),
     )
 
 
@@ -249,7 +321,11 @@ def enqueue_render_run_job(db: Session, run: RenderRun, *, priority: int = 125) 
         render_run_id=run.id,
         website_property_id=run.website_property_id,
         priority=priority,
-        payload={"render_run_id": run.id, "site_id": run.website_property_id},
+        payload=_assessment_job(
+            db,
+            run.configuration_json,
+            {"render_run_id": run.id, "site_id": run.website_property_id},
+        ),
     )
 
 
@@ -403,9 +479,14 @@ def claim_next_job(
     if inspect_url_identity_state(db).maintenance_required:
         return None
     now = now or datetime.now(UTC)
+    eligible = select(BackgroundJob)
+    worker = db.scalar(select(WorkerInstance).where(WorkerInstance.worker_id == worker_id))
+    if worker is None or not _compatible_browser(worker.metadata_json):
+        eligible = eligible.where(
+            BackgroundJob.payload_json["public_assessment_policy"].as_string().is_(None)
+        )
     candidate = db.scalar(
-        select(BackgroundJob)
-        .where(BackgroundJob.status == JOB_STATUS_QUEUED, BackgroundJob.available_at <= now)
+        eligible.where(BackgroundJob.status == JOB_STATUS_QUEUED, BackgroundJob.available_at <= now)
         .order_by(
             BackgroundJob.priority.asc(),
             BackgroundJob.available_at.asc(),

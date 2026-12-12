@@ -5,11 +5,36 @@ URL is not proof that a server-side GET is free of side effects.
 """
 
 import re
+from collections.abc import Mapping
 from urllib.parse import unquote, unquote_plus, urljoin, urlsplit
 
 LEGACY_VERSION = "public-assessment-static-v1"
 VERSION = "public-assessment-static-v2"
-SUPPORTED_VERSIONS = (LEGACY_VERSION, VERSION)
+BROWSER_VERSION = "public-assessment-browser-v1"
+SUPPORTED_VERSIONS = (LEGACY_VERSION, VERSION, BROWSER_VERSION)
+
+
+def browser_contract() -> dict[str, object]:
+    return dict(
+        version=BROWSER_VERSION,
+        transport="pinned-single-hop-v1",
+        browser_network="offline",
+        methods=["GET"],
+        closure="seal-before-close-v1",
+    )
+
+
+CONTRACT_FIELD = "public_assessment_contract"
+
+
+def validate_browser_contract(config: Mapping[str, object]) -> None:
+    expected = (
+        browser_contract() if config.get("public_assessment_policy") == BROWSER_VERSION else None
+    )
+    if config.get(CONTRACT_FIELD) != expected:
+        raise ValueError("Frozen browser contract differs from the policy")
+
+
 _ACCOUNT = frozenset(
     [
         "account",
@@ -84,7 +109,7 @@ def _ambiguous(value: str) -> bool:
 
 
 def _query_key(value: str, policy: str) -> str:
-    if policy == VERSION:
+    if policy != LEGACY_VERSION:
         # PHP-like parsers normalize dots/spaces and bracketed array keys.
         # Match the base action key, not the value or arbitrary substrings.
         value = re.sub(r"[. ]", "-", value.strip().split("[", 1)[0].rstrip())
@@ -102,6 +127,12 @@ def exclusion(raw_url: str, base_url: str | None = None, *, policy: str = VERSIO
     ):
         return "assessment_ambiguous_url"
     try:
+        if policy == BROWSER_VERSION and base_url:
+            # urljoin removes literal dot segments. Reject them before resolving
+            # a relative link or Location against the previous admitted hop.
+            raw_path = unquote(urlsplit(raw_url).path, errors="strict")
+            if any(part in (".", "..") for part in raw_path.split("/")):
+                return "assessment_ambiguous_url"
         parts = urlsplit(urljoin(base_url, raw_url) if base_url else raw_url)
         if (
             parts.scheme not in ("http", "https")
@@ -119,11 +150,11 @@ def exclusion(raw_url: str, base_url: str | None = None, *, policy: str = VERSIO
         segments = [_segment(s.split(";", 1)[0]) for s in path.split("/")]
         if any(s in (".", "..") for s in segments):
             return "assessment_ambiguous_url"
-        if set(segments) & (_ACCOUNT_V2 if policy == VERSION else _ACCOUNT):
+        if set(segments) & (_ACCOUNT if policy == LEGACY_VERSION else _ACCOUNT_V2):
             return "assessment_account_path"
         if set(segments) & _COMMERCE:
             return "assessment_commerce_path"
-        if set(segments) & (_ACTION_V2 if policy == VERSION else _ACTION):
+        if set(segments) & (_ACTION if policy == LEGACY_VERSION else _ACTION_V2):
             return "assessment_action_path"
         for part in re.split(r"[&;]", parts.query):
             key = part.partition("=")[0]
@@ -133,7 +164,7 @@ def exclusion(raw_url: str, base_url: str | None = None, *, policy: str = VERSIO
             if _ambiguous(decoded) or any(c in "&;=#?" for c in decoded):
                 return "assessment_ambiguous_url"
             if _query_key(decoded, policy) in (
-                _ACTION_KEYS_V2 if policy == VERSION else _ACTION_KEYS
+                _ACTION_KEYS if policy == LEGACY_VERSION else _ACTION_KEYS_V2
             ):
                 return "assessment_action_query"
     except (ValueError, UnicodeError):

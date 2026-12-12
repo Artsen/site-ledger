@@ -7,7 +7,7 @@ from urllib.parse import urljoin
 
 import httpx
 
-from app.crawler.public_assessment_scope import SUPPORTED_VERSIONS, exclusion
+from app.crawler.public_assessment_scope import BROWSER_VERSION, SUPPORTED_VERSIONS, exclusion
 from app.crawler.resource_classification import classify_response
 from app.crawler.secure_transport import PinnedAsyncHTTPTransport
 from app.crawler.security import validate_destination_url, validate_public_destination
@@ -220,7 +220,12 @@ class SafeHttpFetcher:
                         redirect_chain,
                     ) from exc
                 if self.limits.public_assessment_policy is not None:
-                    denied = exclusion(resolved_url, policy=self.limits.public_assessment_policy)
+                    policy = self.limits.public_assessment_policy
+                    denied = (
+                        exclusion(location, str(response.url), policy=policy)
+                        if policy == BROWSER_VERSION
+                        else exclusion(resolved_url, policy=policy)
+                    )
                     if denied:
                         raise RedirectFailureError(
                             "scope_excluded",

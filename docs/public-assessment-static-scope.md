@@ -1,4 +1,49 @@
-# Public assessment scope — static candidate (#84)
+# Frozen public-assessment collection (issue #84)
+
+## Browser v1
+
+A new Scan or manual Render Run can request `public-assessment-browser-v1`.
+The API freezes its contract into the Scan scope, Render Run configuration and queued job.
+Static collection uses the decoded static-v2 segment and action-key rules at queue and
+request admission. Before following a redirect, both collectors check its Location.
+A Scan's render summary returns the policy of its authoritative owned Run.
+
+Chromium stays offline with service workers blocked and a non-routable proxy.
+A DevTools Fetch session on the selected page sends each permitted HTTP GET through
+Ledger's existing DNS-pinned transport. The broker checks the original and outgoing URL,
+exact origin, configured scope and budgets. It returns one response at a time. For a
+redirect, it checks Location and returns it to Chromium. The next browser request must
+reference that admitted redirect and pass admission again. Anonymous request headers
+are allowlisted. The broker seals and drains before simulated input and before context
+closure on success, failure or cancellation.
+
+Deploy Alembic revision `202612110034` on SQLite and restart the API and workers.
+The collection endpoint reports whether the database claim guard exists. The
+rendering API and every online worker must advertise the same browser contract.
+The worker checks Chromium's offline context and DevTools support at registration.
+SQLite checks the actual claimant, including workers that join after dispatch.
+Drain outstanding frozen jobs before downgrading. Ordinary collection and historical
+static-v1/v2 records keep their existing semantics.
+
+From `backend/`, run `python tests/run_public_assessment_browser_gate.py --policy public-assessment-browser-v1`.
+The disposable server must see the permitted redirect chain, assets, iframe and data.
+The browser must consume those responses. The gate records explicit attempts and
+checks the server log independently for denied endpoints. It exercises offline
+disclosure input and invokes the fixture's pagehide listener at the actual close
+boundary during ordinary capture, probe, callback failure and cancellation. Chromium
+can omit a pagehide event when automation closes a page.
+
+**Limits.** Browser v1 covers anonymous same-origin GETs within the frozen path
+scope. Cross-origin CDNs, documents requiring cookies, and targets without the
+page's DevTools session can render incompletely. The probe's exact-document
+scope can further restrict its assets. Streaming/media and additional main
+navigations are restricted. The classifier recognizes named route and query
+patterns. An apparently public GET can still have application-specific side
+effects. Recorded tests cover a local Chromium build and trusted local Ledger
+processes. Browser collection still requires separate operator authorization
+for browser requests and robots handling.
+
+## Earlier static-only candidates and validation history
 
 This draft implements an internal, frozen static-only configuration
 `public_assessment_policy=public-assessment-static-v1`. It is deliberately
@@ -34,7 +79,7 @@ handling must not rely on a handler that sees only the first redirect hop.
 Do not authorize another live assessment from this partial change. No live
 website requests, deployment, or hosted CI were used.
 
-## Static v2 candidate — December 11, 2026
+## Static v2 candidate â€” December 11, 2026
 
 Reproduced the six v1 classifier tests from exact Git blobs, then found
 uncovered WordPress account endpoints and PHP-style action parameter aliases.
@@ -79,7 +124,7 @@ blocked browser. Syntax checked locally; actual integrated browser
 execution remains pending. API/worker version freezing, complete network
 isolation coverage and full regression remain separate gates.
 
-## Socket-level redirect regression — December 11, 2026
+## Socket-level redirect regression â€” December 11, 2026
 
 The static fetcher now explicitly disables HTTPX automatic redirects at each
 stream request, rather than relying on the client's default setting. This

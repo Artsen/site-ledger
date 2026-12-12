@@ -8,7 +8,13 @@ from app.crawler.config import (
     validate_crawl_config,
     validate_starting_url_length,
 )
-from app.crawler.public_assessment_scope import exclusion
+from app.crawler.public_assessment_scope import (
+    BROWSER_VERSION,
+    CONTRACT_FIELD,
+    browser_contract,
+    exclusion,
+    validate_browser_contract,
+)
 from app.crawler.url_normalizer import (
     URL_NORMALIZATION_V1_VERSION,
     URL_NORMALIZATION_V2_VERSION,
@@ -74,6 +80,7 @@ class ScopeConfig:
     def from_dict(cls, data: dict[str, Any]) -> "ScopeConfig":
         if not isinstance(data, dict):
             raise ScopeConfigValidationError("scope_config must be an object")
+        validate_browser_contract(data)
         values = {key: value for key, value in data.items() if key in cls.__dataclass_fields__}
         return cls(**values)
 
@@ -103,6 +110,8 @@ class ScopeConfig:
         }
         if self.public_assessment_policy is not None:
             result["public_assessment_policy"] = self.public_assessment_policy
+        if self.public_assessment_policy == BROWSER_VERSION:
+            result[CONTRACT_FIELD] = browser_contract()
         for name in self.__dataclass_fields__:
             if name.startswith("render_"):
                 result[name] = getattr(self, name)

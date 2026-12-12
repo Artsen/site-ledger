@@ -8,6 +8,7 @@ from app.browser.task_probe import IMAGE_TYPES, MANIFEST_TYPE
 from app.browser.task_probe import MODES as TASK_PROBE_MODES
 from app.browser.task_probe_fence import FENCE_VERSION
 from app.browser.task_probe_scope import SCOPE_VERSION
+from app.crawler.public_assessment_scope import browser_contract
 
 RENDER_MODES = ("none", "starting_page", "all_eligible")
 ARTIFACT_TYPES = (
@@ -90,6 +91,7 @@ STRING_LIMITS = {
 
 def capabilities() -> dict[str, Any]:
     return {
+        "public_assessment": browser_contract(),
         "defaults": asdict(DEFAULTS),
         "limits": {
             key: {"minimum": value[0], "maximum": value[1]} for key, value in LIMITS.items()

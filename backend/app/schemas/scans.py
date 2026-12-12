@@ -11,11 +11,22 @@ from app.crawler.config import (
     STRING_LIMITS,
     validate_crawl_config,
 )
+from app.crawler.public_assessment_scope import (
+    BROWSER_VERSION,
+    browser_contract,
+    validate_browser_contract,
+)
 from app.schemas.page_workspaces import PageCategoryRead
 from app.schemas.projections import ProjectionMetadata
 
 
 class ScopeConfigPayload(BaseModel):
+    public_assessment_contract: dict[str, object] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    public_assessment_policy: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     allowed_host_patterns: list[str] = Field(
         default_factory=list, max_length=COLLECTION_LIMITS["allowed_host_patterns"].max_items
     )
@@ -112,14 +123,26 @@ class ScopeConfigPayload(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def reject_unreleased_assessment_policy(cls, value: Any) -> Any:
-        if isinstance(value, dict) and "public_assessment_policy" in value:
-            raise ValueError("Public assessment policy is not available through the API yet")
+    def validate_assessment_policy(cls, value: Any) -> Any:
+        if (
+            isinstance(value, dict)
+            and "public_assessment_policy" in value
+            and value["public_assessment_policy"] != BROWSER_VERSION
+        ):
+            raise ValueError("Unsupported public browser assessment policy")
         return value
 
     @model_validator(mode="after")
     def validate_rendering(self) -> "ScopeConfigPayload":
+        if (
+            self.public_assessment_policy == BROWSER_VERSION
+            and "public_assessment_contract" not in self.model_fields_set
+        ):
+            self.public_assessment_contract = browser_contract()
         values = self.model_dump()
+        validate_browser_contract(values)
+        if self.public_assessment_policy is not None and self.allow_private_networks:
+            raise ValueError("Frozen public assessments require public destinations")
         validate_crawl_config(values)
         validate_render_config(values)
         return self
@@ -132,6 +155,12 @@ class ScanCreate(BaseModel):
 
 
 class ScanRenderSummary(BaseModel):
+    public_assessment_contract: dict[str, object] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    public_assessment_policy: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     authority: Literal["render_run", "legacy_scan", "none"]
     selected_count: int
     render_run_id: int | None = None

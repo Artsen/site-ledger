@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 import pytest
 
-from app.crawler.public_assessment_scope import LEGACY_VERSION, VERSION
+from app.crawler.public_assessment_scope import BROWSER_VERSION, LEGACY_VERSION, VERSION
 from app.crawler.safe_fetch import FetchLimits, RedirectFailureError, SafeHttpFetcher
 from app.crawler.secure_transport import PinnedAsyncHTTPTransport
 from app.crawler.security import UnsafeDestinationError
@@ -20,6 +20,7 @@ def wire() -> Iterator[tuple[str, list[str]]]:
     redirects = {
         "/start": "/intermediate",
         "/intermediate": "/product?add-to-cart%5B%5D=42",
+        "/raw-start": "/my-account/../safe-final",
         "/allowed-start": "/assets/cart.js",
         "/account-start": "/shop/%77p-login.php",
     }
@@ -68,9 +69,10 @@ def limits(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("policy", [VERSION, BROWSER_VERSION])
 @pytest.mark.parametrize("supplied_client", [False, True])
 async def test_real_wire_checks_every_redirect(
-    wire: tuple[str, list[str]], supplied_client: bool
+    wire: tuple[str, list[str]], supplied_client: bool, policy: str
 ) -> None:
     base, seen = wire
     # An intentionally misconfigured supplied client must not override the
@@ -81,8 +83,13 @@ async def test_real_wire_checks_every_redirect(
         trust_env=False,
     ) as client:
         fetcher = SafeHttpFetcher(
-            limits(), client=client if supplied_client else None, connection_pinning=True
+            limits(policy), client=client if supplied_client else None, connection_pinning=True
         )
+        if policy == BROWSER_VERSION:
+            with pytest.raises(RedirectFailureError, match="assessment_ambiguous_url"):
+                await fetcher.get(base + "/raw-start")
+            assert seen == ["/raw-start"]
+            seen.clear()
         for path in ("/my-account", "/wp-login.php", "/product?rest_route=/fixture"):
             with pytest.raises(RedirectFailureError) as exc:
                 await fetcher.get(base + path)

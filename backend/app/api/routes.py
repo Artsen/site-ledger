@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.browser.config import capabilities as render_capabilities_data
 from app.crawler.config import CRAWL_POLICY_VERSION, ROBOTS_POLICY_VERSION, ROBOTS_TXT_ENFORCED
+from app.crawler.public_assessment_scope import browser_contract
 from app.database import get_db
 from app.models import (
     BackgroundJob,
@@ -114,6 +115,7 @@ from app.services.background_jobs import (
     enqueue_scan_job,
     enqueue_scan_projection_job,
     enqueue_source_refresh_job,
+    has_assessment_claim_guard,
     presentation_status,
     worker_health,
 )
@@ -264,9 +266,11 @@ def health(db: DbSession) -> dict[str, object]:
 
 
 @router.get("/collection/capabilities")
-def collection_capabilities() -> dict[str, object]:
+def collection_capabilities(db: DbSession) -> dict[str, object]:
     """Advertise what static collection actually enforces, not what it accepts in a schema."""
     return {
+        "public_assessment": browser_contract(),
+        "public_assessment_worker_claim_guard": has_assessment_claim_guard(db),
         "schema_version": 1,
         "static_scans_supported": True,
         "robots_txt_enforced": ROBOTS_TXT_ENFORCED,
@@ -383,7 +387,10 @@ def create_scan(payload: ScanCreate, db: DbSession) -> ScanRead:
     )
     db.add(scan)
     db.flush()
-    enqueue_scan_job(db, scan)
+    try:
+        enqueue_scan_job(db, scan)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
     db.commit()
     db.refresh(scan)
     return scan_read(db, scan)
@@ -542,7 +549,10 @@ def post_site_scan(site_id: int, payload: SiteScanCreate, db: DbSession) -> Scan
         raise HTTPException(409, str(exc)) from exc
     if scan is None:
         raise HTTPException(404, "Site not found")
-    enqueue_scan_job(db, scan)
+    try:
+        enqueue_scan_job(db, scan)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
     db.commit()
     db.refresh(scan)
     return scan_read(db, scan)
