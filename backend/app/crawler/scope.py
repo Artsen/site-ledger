@@ -9,7 +9,7 @@ from app.crawler.config import (
     validate_starting_url_length,
 )
 from app.crawler.public_assessment_scope import (
-    BROWSER_VERSION,
+    BROWSER_VERSIONS,
     CONTRACT_FIELD,
     browser_contract,
     exclusion,
@@ -110,8 +110,8 @@ class ScopeConfig:
         }
         if self.public_assessment_policy is not None:
             result["public_assessment_policy"] = self.public_assessment_policy
-        if self.public_assessment_policy == BROWSER_VERSION:
-            result[CONTRACT_FIELD] = browser_contract()
+        if self.public_assessment_policy is not None and self.public_assessment_policy in BROWSER_VERSIONS:
+            result[CONTRACT_FIELD] = browser_contract(self.public_assessment_policy)
         for name in self.__dataclass_fields__:
             if name.startswith("render_"):
                 result[name] = getattr(self, name)

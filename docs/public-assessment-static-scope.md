@@ -182,3 +182,23 @@ credentials or public traffic were used. Injected clients/transports and
 their hooks remain trusted application code, not a sandbox for arbitrary
 Python; this is not a general proof of credential-free browser traffic.
 The browser/API release hold remains.
+
+
+## Browser-v2 candidate after the held-out service-site pilot
+
+Compound billing and payment document aliases (including pay-a-bill) and
+related payment query keys are now excluded by public-assessment-browser-v2.
+The old v1 classifier and receipt contract remain interpretable without
+retroactively changing historical evidence. New API/worker dispatch and
+browser execution require v2. Migration 202612120035 replaces the SQLite
+claim boundary after all frozen jobs have drained; older workers and v1
+jobs cannot claim under the new guard. Back up and stop all API/worker
+processes before migrating; do not use a downgrade to resume collection.
+
+Executed 32 focused classifier/contract cases and one SQLite trigger case
+with seven actual claim attempts and historical preservation. Added positive
+and denied billing paths to the real browser gate. Full API/worker, migration
+upgrade/downgrade, socket/browser and cross-repository acceptance are still
+required. Keep the next live pilot on hold until coordinated validation
+and rollout. No public requests were made in this pass. The bounded alias
+policy cannot guarantee that an arbitrary site-specific GET has no effect.
