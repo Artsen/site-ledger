@@ -39,11 +39,12 @@ END
 # historical upgrade and downgrade remain reproducible. Migration 0035 and
 # fresh databases use this separately named, stricter boundary.
 CLAIM_GUARD_V2 = "frozen_assessment_worker_v2"
-CREATE_CLAIM_GUARD_V2 = CREATE_CLAIM_GUARD.replace(CLAIM_GUARD, CLAIM_GUARD_V2).replace(
-    "public-assessment-browser-v1", "public-assessment-browser-v2"
-).replace(
-    "   AND json_extract(w.metadata_json, '$.browser.public_assessment.version')",
-    """   AND json_type(w.metadata_json, '$.browser.public_assessment') = 'object'
+CREATE_CLAIM_GUARD_V2 = (
+    CREATE_CLAIM_GUARD.replace(CLAIM_GUARD, CLAIM_GUARD_V2)
+    .replace("public-assessment-browser-v1", "public-assessment-browser-v2")
+    .replace(
+        "   AND json_extract(w.metadata_json, '$.browser.public_assessment.version')",
+        """   AND json_type(w.metadata_json, '$.browser.public_assessment') = 'object'
    AND (SELECT COUNT(*) FROM json_each(w.metadata_json, '$.browser.public_assessment')) = 5
    AND (SELECT COUNT(*) FROM json_each(NEW.payload_json, '$.public_assessment_contract')) = 5
    AND NOT EXISTS (
@@ -51,4 +52,5 @@ CREATE_CLAIM_GUARD_V2 = CREATE_CLAIM_GUARD.replace(CLAIM_GUARD, CLAIM_GUARD_V2).
        EXCEPT SELECT key, value FROM json_each(w.metadata_json, '$.browser.public_assessment')
    )
    AND json_extract(w.metadata_json, '$.browser.public_assessment.version')""",
+    )
 )

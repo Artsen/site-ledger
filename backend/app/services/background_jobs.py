@@ -123,10 +123,9 @@ def _assessment_job(
     _validate_assessment_configuration(configuration)
     if configuration.get("public_assessment_policy") != BROWSER_VERSION:
         site = db.get(WebsiteProperty, site_id) if site_id is not None else None
-        if (
-            site is not None
-            and (site.scope_config or {}).get("public_assessment_policy")
-            in (LEGACY_BROWSER_VERSION, BROWSER_VERSION)
+        if site is not None and (site.scope_config or {}).get("public_assessment_policy") in (
+            LEGACY_BROWSER_VERSION,
+            BROWSER_VERSION,
         ):
             raise ValueError("Cannot queue a new Scan or Render Run below the frozen Site policy")
         return payload

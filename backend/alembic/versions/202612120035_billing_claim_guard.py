@@ -17,10 +17,12 @@ depends_on = None
 
 
 def _require_drain() -> None:
-    pending = op.get_bind().scalar(sa.text("""
+    pending = op.get_bind().scalar(
+        sa.text("""
         SELECT COUNT(*) FROM background_jobs WHERE status IN ('queued','running','cancelling')
         AND json_type(payload_json, '$.public_assessment_policy') IS NOT NULL
-    """))
+    """)
+    )
     if pending:
         raise RuntimeError("Drain frozen assessment jobs before changing the worker claim guard")
 

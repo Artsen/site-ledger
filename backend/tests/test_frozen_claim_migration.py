@@ -77,7 +77,9 @@ def test_frozen_guard_migration_preserves_history_and_requires_drain(tmp_path, m
             assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
             assert db.execute("PRAGMA foreign_key_check").fetchall() == []
             (payload,) = db.execute("SELECT payload_json FROM background_jobs").fetchone()
-            assert json.loads(payload)["public_assessment_contract"] == browser_contract(LEGACY_BROWSER_VERSION)
+            assert json.loads(payload)["public_assessment_contract"] == browser_contract(
+                LEGACY_BROWSER_VERSION
+            )
     finally:
         engine.dispose()
         get_settings.cache_clear()

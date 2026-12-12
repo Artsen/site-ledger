@@ -34,9 +34,7 @@ CONTRACT_FIELD = "public_assessment_contract"
 def validate_browser_contract(config: Mapping[str, object]) -> None:
     policy = config.get("public_assessment_policy")
     expected = (
-        browser_contract(policy)
-        if isinstance(policy, str) and policy in BROWSER_VERSIONS
-        else None
+        browser_contract(policy) if isinstance(policy, str) and policy in BROWSER_VERSIONS else None
     )
     if config.get(CONTRACT_FIELD) != expected:
         raise ValueError("Frozen browser contract differs from the policy")
@@ -101,15 +99,51 @@ _ACTION_KEYS_V2 = _ACTION_KEYS | {"rest-route", "wc-store-api"}
 # Exact decoded compound aliases. Do not match arbitrary substrings or
 # filenames such as payment.js, nor informational financing/terms pages.
 BILLING_PATHS = frozenset(
-    "billing bills bill-pay bill-payment bill-payments pay-a-bill pay-bill pay-my-bill "
-    "pay-your-bill pay-online online-payment online-payments payments payment-portal "
-    "billing-portal invoice-payment invoice-payments pay-invoice make-a-payment "
-    "make-payment make-online-payment order-pay order-received payabill paybill "
-    "billpay payonline onlinepayment paymentportal".split()
+    [
+        "billing",
+        "bills",
+        "bill-pay",
+        "bill-payment",
+        "bill-payments",
+        "pay-a-bill",
+        "pay-bill",
+        "pay-my-bill",
+        "pay-your-bill",
+        "pay-online",
+        "online-payment",
+        "online-payments",
+        "payments",
+        "payment-portal",
+        "billing-portal",
+        "invoice-payment",
+        "invoice-payments",
+        "pay-invoice",
+        "make-a-payment",
+        "make-payment",
+        "make-online-payment",
+        "order-pay",
+        "order-received",
+        "payabill",
+        "paybill",
+        "billpay",
+        "payonline",
+        "onlinepayment",
+        "paymentportal",
+    ]
 )
 BILLING_QUERY_KEYS = frozenset(
-    "pay pay-bill order-pay pay-for-order invoice-id payment-id payment-intent "
-    "payment-intent-client-secret payment-token client-secret".split()
+    [
+        "pay",
+        "pay-bill",
+        "order-pay",
+        "pay-for-order",
+        "invoice-id",
+        "payment-id",
+        "payment-intent",
+        "payment-intent-client-secret",
+        "payment-token",
+        "client-secret",
+    ]
 )
 _BAD_PERCENT = re.compile(r"%(?![a-fA-F0-9]{2})")
 
