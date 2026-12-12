@@ -22,7 +22,9 @@ The collection endpoint reports whether the database claim guard exists. The
 rendering API and every online worker must advertise the same browser contract.
 The worker checks Chromium's offline context and DevTools support at registration.
 SQLite checks the actual claimant, including workers that join after dispatch.
-Drain outstanding frozen jobs before downgrading. Ordinary collection and historical
+A new rerender of historical unprotected evidence on a now-frozen Site is refused.
+Its original Run remains readable. Select a new manual Run to freeze current Site
+policy. Drain outstanding frozen jobs before downgrading. Ordinary collection and historical
 static-v1/v2 records keep their existing semantics.
 
 From `backend/`, run `python tests/run_public_assessment_browser_gate.py --policy public-assessment-browser-v1`.
@@ -30,7 +32,9 @@ The disposable server must see the permitted redirect chain, assets, iframe and 
 The browser must consume those responses. The gate records explicit attempts and
 checks the server log independently for denied endpoints. It exercises offline
 disclosure input and invokes the fixture's pagehide listener at the actual close
-boundary during ordinary capture, probe, callback failure and cancellation. Chromium
+boundary during ordinary capture, probe, callback failure, cancellation, transport
+cleanup error and lost context-close acknowledgement. A malformed starting URL
+must release its newly allocated context as well. Chromium
 can omit a pagehide event when automation closes a page.
 
 **Limits.** Browser v1 covers anonymous same-origin GETs within the frozen path

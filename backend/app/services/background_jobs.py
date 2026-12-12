@@ -19,7 +19,15 @@ from app.crawler.public_assessment_scope import (
     browser_contract,
     validate_browser_contract,
 )
-from app.models import BackgroundJob, JobEvent, RenderRun, Scan, SourceRefresh, WorkerInstance
+from app.models import (
+    BackgroundJob,
+    JobEvent,
+    RenderRun,
+    Scan,
+    SourceRefresh,
+    WebsiteProperty,
+    WorkerInstance,
+)
 from app.models.assessment_claim import CLAIM_GUARD
 from app.schemas.jobs import WorkerHealth
 from app.services.job_types import (
@@ -97,11 +105,26 @@ def has_assessment_claim_guard(db: Session) -> bool:
     )
 
 
-def _assessment_job(
-    db: Session, configuration: dict[str, Any], payload: dict[str, Any]
-) -> dict[str, Any]:
+def _validate_assessment_configuration(configuration: dict[str, Any]) -> None:
     validate_browser_contract(configuration)
+    if (
+        configuration.get("public_assessment_policy") == BROWSER_VERSION
+        and configuration.get("allow_private_networks", False) is not False
+    ):
+        raise ValueError("Frozen assessment jobs require public destinations")
+
+
+def _assessment_job(
+    db: Session, site_id: int | None, configuration: dict[str, Any], payload: dict[str, Any]
+) -> dict[str, Any]:
+    _validate_assessment_configuration(configuration)
     if configuration.get("public_assessment_policy") != BROWSER_VERSION:
+        site = db.get(WebsiteProperty, site_id) if site_id is not None else None
+        if (
+            site is not None
+            and (site.scope_config or {}).get("public_assessment_policy") == BROWSER_VERSION
+        ):
+            raise ValueError("Cannot queue a new Scan or Render Run below the frozen Site policy")
         return payload
     if not has_assessment_claim_guard(db):
         raise ValueError("Frozen assessment worker claim guard is unavailable")
@@ -120,7 +143,7 @@ def _assessment_job(
 
 
 def validate_assessment_job(job: BackgroundJob, configuration: dict[str, Any]) -> None:
-    validate_browser_contract(configuration)
+    _validate_assessment_configuration(configuration)
     validate_browser_contract(job.payload_json)
     frozen = configuration.get("public_assessment_policy")
     required = job.payload_json.get("public_assessment_policy")
@@ -137,13 +160,6 @@ def enqueue_scan_job(
     priority: int = 100,
     payload: dict[str, Any] | None = None,
 ) -> BackgroundJob:
-    if (
-        scan.website_property is not None
-        and (scan.website_property.scope_config or {}).get("public_assessment_policy")
-        == BROWSER_VERSION
-        and scan.scope_config.get("public_assessment_policy") != BROWSER_VERSION
-    ):
-        raise ValueError("Cannot downgrade the frozen Site policy for a Scan")
     return _enqueue_job(
         db,
         job_type=JOB_TYPE_SCAN,
@@ -151,7 +167,9 @@ def enqueue_scan_job(
         scan_id=scan.id,
         website_property_id=scan.website_property_id,
         priority=priority,
-        payload=_assessment_job(db, scan.scope_config, payload or {"scan_id": scan.id}),
+        payload=_assessment_job(
+            db, scan.website_property_id, scan.scope_config, payload or {"scan_id": scan.id}
+        ),
     )
 
 
@@ -323,6 +341,7 @@ def enqueue_render_run_job(db: Session, run: RenderRun, *, priority: int = 125) 
         priority=priority,
         payload=_assessment_job(
             db,
+            run.website_property_id,
             run.configuration_json,
             {"render_run_id": run.id, "site_id": run.website_property_id},
         ),

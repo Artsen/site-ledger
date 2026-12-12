@@ -186,11 +186,7 @@ class BrowserRenderer:
             accept_downloads=False,
             offline=frozen,
         )
-        network = (
-            FrozenBrowserNetwork(self.scope, url, result, probe=task_probe is not None)
-            if frozen
-            else None
-        )
+        network: FrozenBrowserNetwork | None = None
         page: Any = None
         request_rows: dict[int, dict[str, Any]] = {}
         main_navigation_count = 0
@@ -377,9 +373,13 @@ class BrowserRenderer:
                 request_finished(request)
 
         try:
-            if network is not None and (reason := network.reason(url)):
-                raise ValueError(reason)
-            if network is None:
+            if frozen:
+                network = FrozenBrowserNetwork(
+                    self.scope, url, result, probe=task_probe is not None
+                )
+                if reason := network.reason(url):
+                    raise ValueError(reason)
+            else:
                 await context.route("**/*", route_request)
             await context.add_init_script("""
                 Object.defineProperty(window, 'open', {value: () => null});
@@ -551,8 +551,13 @@ class BrowserRenderer:
                 result.error_message = redact_text(str(exc), 8000)
         finally:
             if network is not None:
-                await network.stop()
-            if task_probe is None and network is None:
+                try:
+                    await network.stop()
+                except Exception as exc:
+                    result.state = "failed"
+                    result.error_type = "assessment_network_close_failed"
+                    result.error_message = type(exc).__name__
+            if task_probe is None and not frozen:
                 # Keep the existing ordinary capture teardown behavior.
                 try:
                     await context.unroute_all(behavior="ignoreErrors")
@@ -579,7 +584,11 @@ class BrowserRenderer:
                     context_closed = True
                 except Exception as exc:
                     warning("context_close_failed", str(exc))
-                    if result.state == "completed":
+                    if frozen:
+                        result.state = "failed"
+                        result.error_type = "assessment_context_close_failed"
+                        result.error_message = type(exc).__name__
+                    elif result.state == "completed":
                         result.state = "completed_with_warnings"
                 if event_tasks:
                     await asyncio.gather(*event_tasks, return_exceptions=True)

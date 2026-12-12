@@ -110,6 +110,7 @@ def fixture_server(other_origin=None):
 async def run(policy):
     from playwright.async_api import BrowserContext
 
+    from app.browser.assessment_network import FrozenBrowserNetwork
     from app.browser.capture import BrowserRenderer
     from app.browser.task_probe import MANIFEST_TYPE
     from app.crawler.public_assessment_scope import BROWSER_VERSION, exclusion
@@ -251,9 +252,32 @@ async def run(policy):
                     interrupted.cancel()
                     outcome = await asyncio.gather(interrupted, return_exceptions=True)
                 assert isinstance(outcome[0], asyncio.CancelledError)
+
+                original_stop = FrozenBrowserNetwork.stop
+
+                async def stop_error(network):
+                    await original_stop(network)
+                    raise RuntimeError("fixture transport cleanup error")
+
+                with patch.object(FrozenBrowserNetwork, "stop", stop_error):
+                    failed_stop = await renderer.capture(base + "/page", after_ready=control)
+                assert failed_stop.state == "failed"
+                assert failed_stop.error_type == "assessment_network_close_failed"
+
+                async def close_error(context, **kwargs):
+                    await exercise_close(context, **kwargs)
+                    raise RuntimeError("fixture close acknowledgement lost")
+
+                with patch.object(BrowserContext, "close", close_error):
+                    failed_close = await renderer.capture(base + "/page", after_ready=control)
+                assert failed_close.state == "failed"
+                assert failed_close.error_type == "assessment_context_close_failed"
+
+            malformed = await renderer.capture("http://127.0.0.1:invalid/fixture")
+            assert malformed.state == "failed" and renderer.browser.contexts == []
             assert closed.status == 200 and closed.callback_result is True
-            assert markers.count("fixture-close-attempt") == 4, markers
-            assert close_outcomes == [["rejected", "rejected"]] * 4, close_outcomes
+            assert markers.count("fixture-close-attempt") == 6, markers
+            assert close_outcomes == [["rejected", "rejected"]] * 6, close_outcomes
             assert "fixture-probe-attempt" in markers and "fixture-probe-rejected" in markers, (
                 markers
             )
@@ -305,7 +329,15 @@ async def run(policy):
                     permitted_redirected_asset_frame_data=True,
                     denied_reasons=sorted(reasons),
                     probe_attempt_observed=True,
-                    verified_closures=["capture", "probe", "failure", "cancellation"],
+                    verified_closures=[
+                        "capture",
+                        "probe",
+                        "failure",
+                        "cancellation",
+                        "transport_close_error",
+                        "context_close_error",
+                    ],
+                    invalid_setup_context_released=True,
                 ),
                 sort_keys=True,
             )

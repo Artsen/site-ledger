@@ -41,9 +41,9 @@ def worker_browser_capability() -> dict[str, Any]:
                         cdp.send("Fetch.enable", {"patterns": [{"urlPattern": "http*"}]})
                         cdp.send("Page.getFrameTree")
                         context.close()
-                        result["public_assessment"] = browser_contract()
                     finally:
                         frozen.close()
+                    result["public_assessment"] = browser_contract()
                 except Exception as exc:
                     result["assessment_error"] = type(exc).__name__
             return result

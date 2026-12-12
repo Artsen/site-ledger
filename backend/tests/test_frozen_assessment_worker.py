@@ -9,7 +9,7 @@ from test_scan_render_authority import _scan_snapshot
 
 from app.api.routes import router as scan_router
 from app.crawler.public_assessment_scope import BROWSER_VERSION, browser_contract
-from app.models import BackgroundJob, RenderRun, Scan
+from app.models import BackgroundJob, RenderRun, RenderRunTarget, Scan
 from app.models.assessment_claim import CLAIM_GUARD
 from app.services import background_jobs as jobs
 from app.services.render_runs import create_scan_render_run
@@ -169,3 +169,55 @@ def test_scan_render_receipt_uses_owned_frozen_run_and_job(db_session):
         summary[FIELD] == BROWSER_VERSION
         and summary["public_assessment_contract"] == browser_contract()
     )
+
+
+def test_rerender_after_site_adopts_policy_keeps_original_readable(db_session):
+    db = db_session
+    site, resources = _site_with_pages(db)
+    jobs.register_worker(db, worker_id="good", concurrency=1, metadata=worker())
+    with api(db) as client:
+        url = f"/api/sites/{site.id}/render-runs"
+        manual = {"resource_ids": [resources[0].id]}
+        original = client.post(url, json=manual).json()
+        original_id = original["id"]
+        target_id = db.scalar(
+            select(RenderRunTarget.id).where(RenderRunTarget.render_run_id == original_id)
+        )
+        run = db.get(RenderRun, original_id)
+        run.status = "completed"
+        db.scalars(select(BackgroundJob)).one().status = "completed"
+        site.scope_config = {
+            **site.scope_config,
+            FIELD: BROWSER_VERSION,
+            "public_assessment_contract": browser_contract(),
+        }
+        db.commit()
+        all_jobs = select(func.count()).select_from(BackgroundJob)
+        assert db.scalar(all_jobs) == 1
+        rejected = client.post(f"{url}/{original_id}/rerender", json={"target_ids": [target_id]})
+        assert rejected.status_code == 422 and "frozen Site" in rejected.json()["detail"]
+        assert db.scalar(all_jobs) == 1
+        saved = client.get(f"{url}/{original_id}").json()
+        assert (
+            saved["configuration_json"] == original["configuration_json"]
+            and saved["status"] == "completed"
+        )
+
+        # A newly selected manual Run and its rerender both inherit the protected Site.
+        fresh = client.post(url, json=manual).json()
+        fresh_target = db.scalar(
+            select(RenderRunTarget.id).where(RenderRunTarget.render_run_id == fresh["id"])
+        )
+        approved = client.post(f"{url}/{fresh['id']}/rerender", json={"target_ids": [fresh_target]})
+        assert approved.status_code == 202, approved.text
+        assert (
+            approved.json()["configuration_json"]["public_assessment_contract"]
+            == browser_contract()
+        )
+
+
+def test_worker_refuses_private_destinations_in_frozen_job_configuration():
+    markers = {FIELD: BROWSER_VERSION, "public_assessment_contract": browser_contract()}
+    job = BackgroundJob(payload_json=markers)
+    with pytest.raises(ValueError, match="public destinations"):
+        jobs.validate_assessment_job(job, {**markers, "allow_private_networks": True})
