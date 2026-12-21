@@ -36,12 +36,18 @@ def parse_sitemap_xml(content: bytes) -> ParsedSitemap:
         load_dtd=False,
         huge_tree=False,
         recover=False,
+        remove_comments=True,
+        remove_pis=True,
     )
     try:
         root = etree.parse(BytesIO(content), parser).getroot()
-    except etree.XMLSyntaxError as exc:
+    except (etree.LxmlError, ValueError, TypeError) as exc:
         raise SitemapParseError(str(exc)) from exc
+    if root is None:
+        raise SitemapParseError("Sitemap XML has no root element")
     tag = _local_name(root.tag)
+    if tag is None:
+        raise SitemapParseError("Sitemap XML root is not an element")
     if tag == "urlset":
         return ParsedSitemap(
             document_type="urlset",
@@ -90,7 +96,9 @@ def _child_text(element: etree._Element, name: str) -> str | None:
     return None
 
 
-def _local_name(tag: str) -> str:
+def _local_name(tag: object) -> str | None:
+    if not isinstance(tag, str):
+        return None
     if "}" in tag:
         return tag.rsplit("}", 1)[1]
     return tag

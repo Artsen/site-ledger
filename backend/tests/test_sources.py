@@ -1064,3 +1064,103 @@ def _site_payload(**overrides) -> WebsitePropertyCreate:
     }
     data.update(overrides)
     return WebsitePropertyCreate(**data)
+
+
+def test_sitemap_parser_accepts_comments_and_processing_instructions() -> None:
+    unnamespaced = parse_sitemap_xml(
+        b"""<?xml version="1.0" encoding="UTF-8"?>
+        <?xml-stylesheet type="text/xsl" href="/sitemap.xsl"?>
+        <!-- leading comment -->
+        <urlset><!-- generated sitemap -->
+          <?custom-pi info?>
+          <url><!-- before loc --><loc>https://example.com/a</loc><!-- after loc -->
+            <lastmod>2026-01-01</lastmod>
+          </url>
+          <!-- between urls -->
+          <url><loc>https://example.com/<!-- inline -->b</loc></url>
+        </urlset>
+        <!-- trailing comment -->"""
+    )
+    assert unnamespaced.document_type == "urlset"
+    assert [u.loc for u in unnamespaced.urls] == [
+        "https://example.com/a",
+        "https://example.com/b",
+    ]
+    assert unnamespaced.urls[0].lastmod == "2026-01-01"
+
+    namespaced_index = parse_sitemap_xml(
+        b"""<?xml version="1.0" encoding="UTF-8"?>
+        <?xml-stylesheet type="text/xsl" href="/index.xsl"?>
+        <!-- index comment -->
+        <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+          <!-- before child -->
+          <sitemap>
+            <!-- before loc -->
+            <?pi inside-sitemap?>
+            <loc>https://example.com/child.xml</loc>
+            <lastmod>2026-01-02</lastmod>
+          </sitemap>
+        </sitemapindex>"""
+    )
+    assert namespaced_index.document_type == "sitemapindex"
+    assert len(namespaced_index.children) == 1
+    assert namespaced_index.children[0].loc == "https://example.com/child.xml"
+    assert namespaced_index.children[0].lastmod == "2026-01-02"
+
+    # Malformed XML must still fail strictly (recover=False preserved).
+    with pytest.raises(SitemapParseError):
+        parse_sitemap_xml(b"<urlset><url><loc>https://example.com/a</loc></urlset>")
+
+
+@pytest.mark.asyncio
+async def test_commented_sitemap_refresh_succeeds_and_invalid_xml_reports_parse_error(
+    db_session: Session,
+) -> None:
+    site = create_site(db_session, _site_payload())
+    source = create_source(
+        db_session,
+        site.id,
+        UrlSourceCreate(name="Commented Sitemap", source_url="https://example.com/sitemap.xml"),
+    )
+    assert source is not None
+
+    commented_body = b"""<?xml version="1.0" encoding="UTF-8"?>
+    <?xml-stylesheet type="text/xsl" href="/sitemap.xsl"?>
+    <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+      <!-- generated sitemap -->
+      <url><!-- inside url --><loc>https://example.com/a</loc></url>
+    </urlset>"""
+    refresh = await refresh_source(
+        db_session,
+        site.id,
+        source.id,
+        httpx.MockTransport(lambda _request: httpx.Response(200, content=commented_body)),
+    )
+    assert refresh is not None
+    assert refresh.status == "completed"
+    assert refresh.http_status == 200
+    assert refresh.error_type is None
+    assert refresh.membership_materialized is True
+    entries = list(
+        db_session.scalars(select(UrlSourceEntry).where(UrlSourceEntry.url_source_id == source.id))
+    )
+    assert [entry.normalized_url for entry in entries] == ["https://example.com/a"]
+    observations = list(
+        db_session.scalars(
+            select(SourceEntryObservation).where(
+                SourceEntryObservation.source_refresh_id == refresh.id
+            )
+        )
+    )
+    assert [obs.normalized_url for obs in observations] == ["https://example.com/a"]
+
+    bad_refresh = await refresh_source(
+        db_session,
+        site.id,
+        source.id,
+        httpx.MockTransport(lambda _request: httpx.Response(200, content=b"<urlset><broken")),
+    )
+    assert bad_refresh is not None
+    assert bad_refresh.status == "failed"
+    assert bad_refresh.http_status == 200
+    assert bad_refresh.error_type == "sitemap_parse_error"
