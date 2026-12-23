@@ -1064,3 +1064,218 @@ def _site_payload(**overrides) -> WebsitePropertyCreate:
     }
     data.update(overrides)
     return WebsitePropertyCreate(**data)
+
+
+@pytest.mark.parametrize("status_code", [206, 304, 401, 403, 404, 429, 500, 503])
+async def test_failed_sitemap_http_status_preserves_inventory_and_rejects_empty_xml(
+    db_session: Session, example_dns, status_code: int
+) -> None:
+    site = create_site(db_session, _site_payload())
+    sitemap = create_source(
+        db_session,
+        site.id,
+        UrlSourceCreate(name="Sitemap", source_url="https://example.com/sitemap.xml"),
+    )
+    assert sitemap is not None
+    responses = iter(
+        [
+            httpx.Response(
+                200,
+                text="<urlset><url><loc>https://example.com/a</loc></url></urlset>",
+                headers={"content-type": "application/xml"},
+            ),
+            httpx.Response(
+                status_code,
+                text="<urlset/>",
+                headers={"content-type": "application/xml"},
+            ),
+        ]
+    )
+    transport = httpx.MockTransport(lambda _request: next(responses))
+
+    first = await refresh_source(db_session, site.id, sitemap.id, transport=transport)
+    assert first is not None
+    assert first.status == "completed"
+    assert first.membership_materialized is True
+
+    second = await refresh_source(db_session, site.id, sitemap.id, transport=transport)
+    assert second is not None
+    assert second.status == "failed"
+    assert second.http_status == status_code
+    assert second.error_type == "http_status_error"
+    assert second.membership_materialized is False
+
+    entries = list(
+        db_session.scalars(select(UrlSourceEntry).where(UrlSourceEntry.url_source_id == sitemap.id))
+    )
+    assert len(entries) == 1
+    assert entries[0].normalized_url == "https://example.com/a"
+    assert entries[0].is_current is True
+
+
+async def test_http_200_empty_sitemap_still_updates_membership_and_failed_robots_is_rejected(
+    db_session: Session, example_dns
+) -> None:
+    site = create_site(db_session, _site_payload())
+    sitemap = create_source(
+        db_session,
+        site.id,
+        UrlSourceCreate(name="Sitemap", source_url="https://example.com/sitemap.xml"),
+    )
+    assert sitemap is not None
+    responses = iter(
+        [
+            httpx.Response(
+                200,
+                text="<urlset><url><loc>https://example.com/a</loc></url></urlset>",
+                headers={"content-type": "application/xml"},
+            ),
+            httpx.Response(
+                200,
+                text="<urlset/>",
+                headers={"content-type": "application/xml"},
+            ),
+        ]
+    )
+    transport = httpx.MockTransport(lambda _request: next(responses))
+
+    first = await refresh_source(db_session, site.id, sitemap.id, transport=transport)
+    assert first is not None and first.status == "completed"
+
+    second = await refresh_source(db_session, site.id, sitemap.id, transport=transport)
+    assert second is not None
+    assert second.status == "completed"
+    assert second.membership_materialized is True
+    assert second.entries_no_longer_current == 1
+
+    robots_transport = httpx.MockTransport(
+        lambda _request: httpx.Response(
+            503,
+            text="Sitemap: https://example.com/error-page-sitemap.xml\n",
+            headers={"content-type": "text/plain"},
+        )
+    )
+    robots_refresh = await discover_from_robots(db_session, site.id, transport=robots_transport)
+    assert robots_refresh is not None
+    assert robots_refresh.status == "failed"
+    assert robots_refresh.http_status == 503
+    assert robots_refresh.error_type == "http_status_error"
+    assert robots_refresh.child_source_count == 0
+
+
+async def test_failed_sitemap_refresh_does_not_resolve_existing_sitemap_finding(
+    db_session: Session, example_dns
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from app.models import Finding, ResourceSnapshot, Scan, SitePage, SourceRefresh
+    from app.services.finding_evaluations import create_evaluation, execute_evaluation
+
+    site = create_site(db_session, _site_payload())
+    sitemap = create_source(
+        db_session,
+        site.id,
+        UrlSourceCreate(name="Sitemap", source_url="https://example.com/sitemap.xml"),
+    )
+    assert sitemap is not None
+    responses = iter(
+        [
+            httpx.Response(
+                200,
+                text="<urlset><url><loc>https://example.com/a</loc></url></urlset>",
+                headers={"content-type": "application/xml"},
+            ),
+            httpx.Response(
+                503,
+                text="<urlset/>",
+                headers={"content-type": "application/xml"},
+            ),
+        ]
+    )
+    transport = httpx.MockTransport(lambda _request: next(responses))
+
+    first_refresh = await refresh_source(db_session, site.id, sitemap.id, transport=transport)
+    assert first_refresh is not None and first_refresh.status == "completed"
+
+    entry = db_session.scalar(
+        select(UrlSourceEntry).where(UrlSourceEntry.url_source_id == sitemap.id)
+    )
+    assert entry is not None and entry.resource_id is not None
+
+    scan = Scan(
+        website_property_id=site.id,
+        starting_url="https://example.com/",
+        status="completed",
+        started_at=datetime.now(UTC) - timedelta(seconds=5),
+        finished_at=datetime.now(UTC),
+        scope_config={},
+        discovered_count=1,
+        fetched_count=1,
+        failed_count=0,
+        skipped_count=0,
+        queued_count=0,
+    )
+    db_session.add(scan)
+    db_session.flush()
+    db_session.add(
+        ResourceSnapshot(
+            scan_id=scan.id,
+            resource_id=entry.resource_id,
+            requested_url="https://example.com/a",
+            final_url="https://example.com/a",
+            http_status=404,
+            content_type="text/html",
+            encoding="utf-8",
+            crawl_depth=0,
+            response_headers={},
+            redirect_chain=[],
+            page_title="Not Found",
+            parsed_head_json={},
+            fetch_state="fetched",
+        )
+    )
+    db_session.add(SitePage(website_property_id=site.id, resource_id=entry.resource_id))
+    db_session.commit()
+
+    eval_1, _ = create_evaluation(db_session, site.id)
+    execute_evaluation(db_session, eval_1.id)
+    sitemap_finding = db_session.scalar(
+        select(Finding).where(
+            Finding.website_property_id == site.id,
+            Finding.finding_type == "sitemap_page_http_error",
+        )
+    )
+    assert sitemap_finding is not None
+    assert sitemap_finding.condition_state == "detected"
+
+    failed_refresh = await refresh_source(db_session, site.id, sitemap.id, transport=transport)
+    assert failed_refresh is not None
+    assert failed_refresh.status == "failed"
+    assert failed_refresh.http_status == 503
+
+    eval_2, _ = create_evaluation(db_session, site.id)
+    execute_evaluation(db_session, eval_2.id)
+    db_session.refresh(sitemap_finding)
+    assert sitemap_finding.condition_state == "unknown"
+    assert sitemap_finding.resolved_at is None
+
+    # Historical misleading refresh (completed with http_status=503) is ignored without rewriting.
+    historical = SourceRefresh(
+        url_source_id=sitemap.id,
+        status="completed",
+        http_status=503,
+        started_at=datetime.now(UTC) + timedelta(seconds=1),
+        finished_at=datetime.now(UTC) + timedelta(seconds=2),
+        membership_materialized=True,
+        sitemap_document_type="urlset",
+        child_refresh_ids_json=[],
+    )
+    db_session.add(historical)
+    db_session.commit()
+
+    eval_3, _ = create_evaluation(db_session, site.id)
+    execute_evaluation(db_session, eval_3.id)
+    db_session.refresh(sitemap_finding)
+    assert sitemap_finding.condition_state == "unknown"
+    assert sitemap_finding.resolved_at is None
+    assert historical.status == "completed"

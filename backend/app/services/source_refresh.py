@@ -40,6 +40,22 @@ from app.services.source_management import _source_policy_index, upsert_source_e
 from app.services.url_identity import active_url_normalization_version
 from app.storage.ai_document_store import LocalAiDocumentStore
 
+COMPLETE_SUCCESS_HTTP_STATUS = 200
+
+
+class SourceHttpStatusError(RuntimeError):
+    def __init__(self, http_status: int, source_label: str) -> None:
+        self.http_status = http_status
+        super().__init__(
+            f"{source_label} request returned HTTP {http_status}; "
+            f"expected HTTP {COMPLETE_SUCCESS_HTTP_STATUS}."
+        )
+
+
+def _require_complete_http_success(http_status: int, source_label: str) -> None:
+    if http_status != COMPLETE_SUCCESS_HTTP_STATUS:
+        raise SourceHttpStatusError(http_status, source_label)
+
 
 @dataclass(frozen=True)
 class RefreshLimits:
@@ -286,6 +302,7 @@ async def _refresh_robots(
     refresh.final_url = result.final_url
     refresh.response_bytes = len(result.content)
     refresh.content_type = result.content_type
+    _require_complete_http_success(result.http_status, "robots.txt")
     directives = parse_sitemap_directives(result.content, result.final_url)
     refresh.discovered_entry_count = len(directives)
     child_count = 0
@@ -359,6 +376,7 @@ async def _refresh_sitemap(
     refresh.final_url = result.final_url
     refresh.response_bytes = len(result.content)
     refresh.content_type = result.content_type
+    _require_complete_http_success(result.http_status, "Sitemap")
     content, _decompressed = maybe_decompress_gzip(
         result.content,
         url=result.final_url,
@@ -634,6 +652,8 @@ def _robots_url(base_url: str) -> str:
 
 
 def _error_type(exc: Exception) -> str:
+    if isinstance(exc, SourceHttpStatusError):
+        return "http_status_error"
     if isinstance(exc, ResponseTooLargeError):
         return "response_too_large"
     if isinstance(exc, DecompressedResponseTooLargeError):
