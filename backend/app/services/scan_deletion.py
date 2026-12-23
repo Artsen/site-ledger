@@ -1,9 +1,11 @@
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy import delete, distinct, func, or_, select, update
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import Select
 
+from app.database import Base
 from app.models import (
     ArtifactBlob,
     BackgroundJob,
@@ -23,8 +25,6 @@ from app.models import (
     ScanComparison,
     ScanSeed,
     ScanSeedOrigin,
-    SitePage,
-    UrlSourceEntry,
     WebResource,
 )
 from app.schemas.scans import ScanDeletePreview, ScanDeleteResult
@@ -531,68 +531,37 @@ def _scan_owned_rendered_observation_ids(scan_id: int) -> Select[tuple[int]]:
     )
 
 
+def _web_resource_reference_columns() -> list[Any]:
+    target_table = WebResource.__tablename__
+    columns: list[Any] = []
+    for table in Base.metadata.tables.values():
+        if table.name == target_table:
+            continue
+        for fk in table.foreign_keys:
+            if fk.column.table.name == target_table:
+                columns.append(fk.parent)
+    return columns
+
+
 def _delete_unreferenced_resources(db: Session, candidate_resource_ids: list[int]) -> list[int]:
     if not candidate_resource_ids:
         return []
-    still_snapshotted = set(
-        db.scalars(
-            select(distinct(ResourceSnapshot.resource_id)).where(
-                ResourceSnapshot.resource_id.in_(candidate_resource_ids)
+    remaining = set(candidate_resource_ids)
+    for column in _web_resource_reference_columns():
+        if not remaining:
+            break
+        still_referenced = {
+            resource_id
+            for resource_id in db.scalars(
+                select(distinct(column)).where(
+                    column.is_not(None),
+                    column.in_(remaining),
+                )
             )
-        )
-    )
-    still_targeted = set(
-        db.scalars(
-            select(distinct(ResourceOccurrence.target_resource_id)).where(
-                ResourceOccurrence.target_resource_id.in_(candidate_resource_ids)
-            )
-        )
-    )
-    still_resource_referenced = set(
-        db.scalars(
-            select(distinct(ResourceReferenceOccurrence.target_resource_id)).where(
-                ResourceReferenceOccurrence.target_resource_id.in_(candidate_resource_ids)
-            )
-        )
-    )
-    still_source_entry = set(
-        db.scalars(
-            select(distinct(UrlSourceEntry.resource_id)).where(
-                UrlSourceEntry.resource_id.in_(candidate_resource_ids)
-            )
-        )
-    )
-    still_seeded = set(
-        db.scalars(
-            select(distinct(ScanSeed.resource_id)).where(
-                ScanSeed.resource_id.in_(candidate_resource_ids)
-            )
-        )
-    )
-    still_site_pages = set(
-        db.scalars(
-            select(distinct(SitePage.resource_id)).where(
-                SitePage.resource_id.in_(candidate_resource_ids)
-            )
-        )
-    )
-    still_render_targets = set(
-        db.scalars(
-            select(distinct(RenderRunTarget.web_resource_id)).where(
-                RenderRunTarget.web_resource_id.in_(candidate_resource_ids)
-            )
-        )
-    )
-    deletable = sorted(
-        set(candidate_resource_ids)
-        - still_snapshotted
-        - still_targeted
-        - still_resource_referenced
-        - still_source_entry
-        - still_seeded
-        - still_site_pages
-        - still_render_targets
-    )
+            if resource_id is not None
+        }
+        remaining -= still_referenced
+    deletable = sorted(remaining)
     if deletable:
         db.execute(delete(WebResource).where(WebResource.id.in_(deletable)))
     return deletable
