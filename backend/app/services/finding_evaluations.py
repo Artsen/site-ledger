@@ -654,7 +654,11 @@ def _build_evidence_manifest(
 
     def selected_tree(source_id: int) -> dict[str, object] | None:
         refresh = latest_terminal_by_source.get(source_id)
-        if refresh is None or refresh.status not in ELIGIBLE_MEMBERSHIP_REFRESH_STATUSES:
+        if (
+            refresh is None
+            or refresh.status not in ELIGIBLE_MEMBERSHIP_REFRESH_STATUSES
+            or not _is_sitemap_http_status_usable(refresh)
+        ):
             return None
         return freeze_tree(refresh)
 
@@ -722,6 +726,10 @@ def _parse_sitemap_tree(value: object) -> _SitemapRefreshNode:
     )
 
 
+def _is_sitemap_http_status_usable(refresh: SourceRefresh) -> bool:
+    return refresh.http_status is None or refresh.http_status == 200
+
+
 def _walk_tree(root: _SitemapRefreshNode) -> tuple[_SitemapRefreshNode, ...]:
     return (root, *(node for child in root.children for node in _walk_tree(child)))
 
@@ -741,6 +749,7 @@ def _collect_usable_sitemap_leaves(
         or tuple(refresh.child_refresh_ids_json or ())
         != tuple(child.source_refresh_id for child in node.children)
         or node.status not in ELIGIBLE_MEMBERSHIP_REFRESH_STATUSES
+        or not _is_sitemap_http_status_usable(refresh)
         or refresh.finished_at is None
     ):
         return False
