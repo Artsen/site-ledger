@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from sqlalchemy import event
+from sqlalchemy import event, select, text
 from sqlalchemy.orm import Session
 
 from app.models import ContentBlob, ResourceOccurrence, ResourceSnapshot, Scan, WebResource
@@ -488,3 +488,188 @@ def _occurrence(
             scope_decision="crawlable",
         )
     )
+
+
+def _enable_sqlite_foreign_keys(db_session: Session) -> None:
+    db_session.execute(text("PRAGMA foreign_keys=ON"))
+
+
+def _assert_foreign_keys_clean(db_session: Session) -> None:
+    violations = db_session.execute(text("PRAGMA foreign_key_check")).fetchall()
+    assert violations == []
+
+
+def test_delete_last_scan_after_page_delete_preserves_finding_and_page_identity(
+    db_session: Session, tmp_path: Path
+) -> None:
+    from app.models import Finding, SitePage, WebsiteProperty
+    from app.schemas.page_workspaces import BulkPageDelete
+    from app.services.finding_evaluations import create_evaluation, execute_evaluation
+    from app.services.site_pages import bulk_delete_pages
+
+    _enable_sqlite_foreign_keys(db_session)
+    site = WebsiteProperty(
+        name="Example Site",
+        base_url="https://example.com/",
+        normalized_base_url="https://example.com/",
+        group_key="Other",
+        platform_key="Other",
+        ownership_key="Unknown",
+        scope_config={},
+    )
+    db_session.add(site)
+    db_session.flush()
+
+    scan = Scan(
+        website_property_id=site.id,
+        starting_url="https://example.com/",
+        status="completed",
+        scope_config={},
+        discovered_count=1,
+        fetched_count=1,
+        failed_count=0,
+        skipped_count=0,
+        queued_count=0,
+    )
+    db_session.add(scan)
+    db_session.flush()
+
+    resource = _resource(db_session, "https://example.com/missing", "/missing")
+    snapshot = ResourceSnapshot(
+        scan_id=scan.id,
+        resource_id=resource.id,
+        requested_url="https://example.com/missing",
+        final_url="https://example.com/missing",
+        http_status=404,
+        content_type="text/html",
+        encoding="utf-8",
+        crawl_depth=0,
+        response_headers={},
+        redirect_chain=[],
+        page_title="Not Found",
+        parsed_head_json={},
+        fetch_state="fetched",
+    )
+    db_session.add(snapshot)
+    site_page = SitePage(
+        website_property_id=site.id,
+        resource_id=resource.id,
+    )
+    db_session.add(site_page)
+    db_session.commit()
+
+    evaluation, _ = create_evaluation(db_session, site.id)
+    execute_evaluation(db_session, evaluation.id)
+    findings_before = list(
+        db_session.scalars(select(Finding).where(Finding.web_resource_id == resource.id))
+    )
+    assert len(findings_before) >= 1
+
+    bulk_delete_pages(db_session, site.id, BulkPageDelete(resource_ids=[resource.id]))
+
+    preview = preview_scan_deletion(db_session, scan.id)
+    assert preview is not None
+    assert preview.can_delete is True
+
+    result = delete_scan(db_session, scan.id, LocalContentStore(tmp_path / "html"))
+    assert result is not None
+    assert result.snapshots_deleted == preview.snapshots
+    assert db_session.get(Scan, scan.id) is None
+    assert db_session.get(WebResource, resource.id) is not None
+    findings_after = list(
+        db_session.scalars(select(Finding).where(Finding.web_resource_id == resource.id))
+    )
+    assert len(findings_after) == len(findings_before)
+    _assert_foreign_keys_clean(db_session)
+
+
+def test_delete_last_scan_preserves_collection_plan_target_and_reclaims_unreferenced(
+    db_session: Session, tmp_path: Path
+) -> None:
+    from app.models import CollectionPlan, CollectionPlanTarget, WebsiteProperty
+
+    _enable_sqlite_foreign_keys(db_session)
+    site = WebsiteProperty(
+        name="Plan Site",
+        base_url="https://example.com/",
+        normalized_base_url="https://example.com/",
+        group_key="Other",
+        platform_key="Other",
+        ownership_key="Unknown",
+        scope_config={},
+    )
+    db_session.add(site)
+    db_session.flush()
+
+    scan = Scan(
+        website_property_id=site.id,
+        starting_url="https://example.com/",
+        status="completed",
+        scope_config={},
+        discovered_count=2,
+        fetched_count=2,
+        failed_count=0,
+        skipped_count=0,
+        queued_count=0,
+    )
+    db_session.add(scan)
+    db_session.flush()
+
+    retained = _resource(db_session, "https://example.com/planned", "/planned")
+    reclaimable = _resource(db_session, "https://example.com/ephemeral", "/ephemeral")
+    _snapshot(db_session, scan, retained, "https://example.com/planned", "Planned")
+    _snapshot(db_session, scan, reclaimable, "https://example.com/ephemeral", "Ephemeral")
+
+    plan = CollectionPlan(
+        website_property_id=site.id,
+        planner_version="collection-planner-v1",
+        evidence_domain="render",
+        target_mode="missing_current",
+        context_identity="desktop:1440x900",
+        context_json={},
+        active_page_count=1,
+        active_page_universe_sha256="d" * 64,
+        eligible_count=1,
+        covered_count_at_creation=0,
+        in_flight_count_at_creation=0,
+        ineligible_count_at_creation=0,
+        target_count=1,
+        batch_size=1,
+        batch_count=1,
+        target_selection_sha256="e" * 64,
+    )
+    db_session.add(plan)
+    db_session.flush()
+    db_session.add(
+        CollectionPlanTarget(
+            collection_plan_id=plan.id,
+            position=1,
+            web_resource_id=retained.id,
+            requested_url="https://example.com/planned",
+            selection_reason="missing",
+        )
+    )
+    db_session.commit()
+
+    result = delete_scan(db_session, scan.id, LocalContentStore(tmp_path / "html"))
+    assert result is not None
+    assert db_session.get(WebResource, retained.id) is not None
+    assert db_session.get(WebResource, reclaimable.id) is None
+    _assert_foreign_keys_clean(db_session)
+
+
+def test_web_resource_reference_columns_covers_durable_owners() -> None:
+    from app.services.scan_deletion import _web_resource_reference_columns
+
+    covered = {f"{col.table.name}.{col.name}" for col in _web_resource_reference_columns()}
+    expected = {
+        "findings.web_resource_id",
+        "collection_plan_targets.web_resource_id",
+        "accessibility_observations.web_resource_id",
+        "performance_observations.web_resource_id",
+        "rendered_observations.web_resource_id",
+        "source_entry_observations.resource_id",
+        "url_identity_migration_mappings.new_resource_id",
+        "web_resource_aliases.target_resource_id",
+    }
+    assert expected.issubset(covered)
